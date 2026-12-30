@@ -42,6 +42,18 @@ enum DockInspector {
         }
     }
 
+    /// Farther than the largest magnified icon, so the mouse elsewhere never makes Nest read the Dock.
+    static func isNear(_ point: CGPoint) -> Bool {
+        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(point, $0.frame, false) })
+        else { return false }
+        let reach: CGFloat = 200
+        return switch edge {
+        case .left: point.x - screen.frame.minX < reach
+        case .right: screen.frame.maxX - point.x < reach
+        default: point.y - screen.frame.minY < reach
+        }
+    }
+
     /// App icons in the Dock. Empty without Accessibility permission.
     static func items() -> [DockItem] { elements().compactMap(item) }
 

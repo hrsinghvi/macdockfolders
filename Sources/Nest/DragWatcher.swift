@@ -5,8 +5,6 @@ import NestCore
 final class DragWatcher {
     /// Lets the Dock finish its own drop before the merge is reported.
     private static let settleDelay: Duration = .seconds(0.5)
-    /// Taller than the largest magnified icon, so drags elsewhere never read the Dock.
-    private static let dockReach: CGFloat = 200
 
     private let onDrop: (_ dragged: URL, _ target: URL) -> Void
     private let pasteboard = NSPasteboard(name: .drag)
@@ -53,7 +51,7 @@ final class DragWatcher {
             reset()
             pasteboardCount = pasteboard.changeCount
             let point = NSEvent.mouseLocation
-            if isNearDock(point) {
+            if DockInspector.isNear(point) {
                 dragged = DockInspector.items().first { $0.frame.contains(point) }?.url
             }
         case .leftMouseDragged:
@@ -82,7 +80,7 @@ final class DragWatcher {
         let point = NSEvent.mouseLocation
         let now = ProcessInfo.processInfo.systemUptime
         var items: [DockItem] = []
-        if isNearDock(point) {
+        if DockInspector.isNear(point) {
             items = DockInspector.items()
             let listed = items.contains { $0.url == dragged }
             if leftDock && listed { return reset() }
@@ -127,15 +125,5 @@ final class DragWatcher {
         tracker = nil
         leftDock = false
         hint.hide()
-    }
-
-    private func isNearDock(_ point: CGPoint) -> Bool {
-        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(point, $0.frame, false) })
-        else { return false }
-        return switch DockInspector.edge {
-        case .left: point.x - screen.frame.minX < Self.dockReach
-        case .right: screen.frame.maxX - point.x < Self.dockReach
-        default: point.y - screen.frame.minY < Self.dockReach
-        }
     }
 }

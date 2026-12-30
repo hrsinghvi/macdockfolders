@@ -20,13 +20,60 @@ final class PopupController {
     /// Where the last click was. A folder app takes a moment to start, and by the time it asks for
     /// its popup the pointer may be anywhere.
     private var lastClick = NSEvent.mouseLocation
+    /// The folder icon the mouse button went down on.
+    private var pressed: (id: UUID, point: CGPoint, at: Date)?
+    /// The folder icon whose click was already dealt with here, before its folder app asks.
+    private var handled: (id: UUID, at: Date)?
 
     init(coordinator: Coordinator) {
         self.coordinator = coordinator
         // Watching clicks, unlike reading the Dock, needs no permission.
-        NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
-            self?.lastClick = NSEvent.mouseLocation
+        NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) {
+            [weak self] event in
+            if event.type == .leftMouseDown { self?.mouseDown(event) } else { self?.mouseUp() }
         }
+    }
+
+    private func mouseDown(_ event: NSEvent) {
+        let point = NSEvent.mouseLocation
+        lastClick = point
+        pressed = nil
+        // Command and Control clicks mean something else to the Dock.
+        guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+            DockInspector.isNear(point),
+            let icon = DockInspector.items().first(where: { $0.frame.contains(point) }),
+            let folder = coordinator.folder(at: icon.url)
+        else { return }
+        pressed = (folder.id, point, .now)
+    }
+
+    /// Opens a clicked folder at once: starting its folder app takes the Dock a noticeable moment.
+    /// Drags and long presses are left to the Dock.
+    private func mouseUp() {
+        guard let click = pressed else { return }
+        pressed = nil
+        let point = NSEvent.mouseLocation
+        guard hypot(point.x - click.point.x, point.y - click.point.y) < 4,
+            click.at.timeIntervalSinceNow > -0.4
+        else { return }
+        handled = (click.id, .now)
+        // The same click may just have closed the popup.
+        if let closedByIcon, closedByIcon.id == click.id, closedByIcon.at >= click.at - 0.1 {
+            self.closedByIcon = nil
+        } else if open?.id != click.id {
+            closedByIcon = nil
+            show(click.id, naming: false)
+        }
+    }
+
+    /// A folder app asks for its popup. Usually the click was dealt with already.
+    func requested(_ id: UUID) {
+        if let handled, handled.id == id, handled.at.timeIntervalSinceNow > -5 {
+            // The folder app took the keyboard while it ran.
+            open?.panel.makeKey()
+            return
+        }
+        show(id, naming: false)
     }
 
     /// Opens the folder, or closes it when it is already open. Points at the folder's Dock icon,
@@ -94,7 +141,7 @@ final class PopupController {
         open.model.shown = false
         open.panel.ignoresMouseEvents = true
         Task {
-            try? await Task.sleep(for: .milliseconds(260))
+            try? await Task.sleep(for: .milliseconds(170))
             open.panel.orderOut(nil)
         }
     }

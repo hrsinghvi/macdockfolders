@@ -71,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func application(_: NSApplication, open urls: [URL]) {
         for id in urls.compactMap(NestURL.folderID) where coordinator?.folder(id) != nil {
-            popup?.show(id, naming: false)
+            popup?.requested(id)
         }
     }
 

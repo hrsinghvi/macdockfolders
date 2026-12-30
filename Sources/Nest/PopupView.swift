@@ -60,14 +60,14 @@ struct PopupView: View {
                 .accessibilityHidden(true)
         }
         .modifier(Glass(shape: shape, solid: reduceTransparency))
-        .scaleEffect(model.shown || reduceMotion ? 1 : 0.1, anchor: origin(in: frame))
+        .scaleEffect(model.shown || reduceMotion ? 1 : 0.3, anchor: origin(in: frame))
         .opacity(model.shown ? 1 : 0)
         .offset(x: frame.minX, y: frame.minY)
         .animation(
             reduceMotion
                 ? .easeOut(duration: 0.15)
                 : model.shown
-                    ? .spring(duration: 0.38, bounce: 0.22) : .smooth(duration: 0.22),
+                    ? .spring(duration: 0.2, bounce: 0.15) : .smooth(duration: 0.13),
             value: model.shown
         )
         .animation(motion, value: model.apps)
