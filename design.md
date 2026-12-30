@@ -1,6 +1,6 @@
 # Nest: Design
 
-Status: draft, awaiting approval. Date: 2026-12-29.
+Status: approved. Date: 2026-12-29.
 
 ## Intent
 Big Dock icons plus many apps makes the Dock too long. Nest puts iPhone-style app folders in the Apple Dock: drop one app on another, get a folder; click it, a Liquid Glass popup opens above it. Built first for the author's own use, open source, also a way to learn product architecture.
@@ -61,7 +61,7 @@ Failure even if it "works": popup feels unlike Apple's; a user loses their Dock 
 | Unit | Job |
 |---|---|
 | `FolderStore` | Folders and their apps, JSON in Application Support. Source of truth. |
-| `StubBuilder` | Writes `~/Applications/Nest/<Name>.app`: tiny launcher, rendered icon, ad-hoc signed. Click sends `nest://open?folder=<id>` to Nest. |
+| `StubBuilder` | Writes `~/Applications/Nest/<Name>.app`: tiny launcher, ad-hoc signed, with a see-through custom icon (macOS puts its own tile behind translucent bundle icons). Click sends `nest://open?folder=<id>` to Nest. |
 | `DockEditor` | Reads and writes `com.apple.dock` `persistent-apps`, backs it up, restarts the Dock. |
 | `DragWatcher` | Global mouse monitor + Accessibility hit test on Dock items; reports "X dropped on Y". |
 | `PopupController` | Non-activating panel positioned at the folder, hosting SwiftUI. |

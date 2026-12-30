@@ -12,6 +12,6 @@ let package = Package(
             swiftSettings: [.defaultIsolation(MainActor.self)]
         ),
         .executableTarget(name: "NestStub", dependencies: ["NestCore"]),
-        .testTarget(name: "NestCoreTests", dependencies: ["NestCore"]),
+        .testTarget(name: "NestCoreTests", dependencies: ["NestCore", "Nest"]),
     ]
 )

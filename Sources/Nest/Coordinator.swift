@@ -2,22 +2,176 @@ import AppKit
 import NestCore
 import Observation
 
+enum NestError: LocalizedError {
+    case needsTwoApps
+
+    var errorDescription: String? { "A folder needs at least two different apps." }
+}
+
 /// The only place that changes folders, folder apps and the Dock together.
-/// Bodies are filled in during integration; signatures are the contract.
 @Observable
 final class Coordinator {
     private(set) var folders: [Folder] = []
 
+    @ObservationIgnored private let store: FolderStore
+    @ObservationIgnored private let stubs: StubBuilder
+    @ObservationIgnored private let prefs: any DockPreferences
+    @ObservationIgnored private let dock: DockEditor
+    @ObservationIgnored private let inbox: URL
+    @ObservationIgnored private let folderApps: URL
+
+    init(
+        support: URL = NestPaths.support, folderApps: URL = NestPaths.folderApps,
+        stubBinary: URL = Bundle.main.bundleURL.appending(path: "Contents/Resources/NestStub"),
+        prefs: any DockPreferences = SystemDockPreferences()
+    ) throws {
+        store = try FolderStore(directory: support)
+        stubs = StubBuilder(directory: folderApps, stubBinary: stubBinary)
+        dock = DockEditor(prefs: prefs, backups: support.appending(path: "backups"))
+        inbox = support.appending(path: "inbox")
+        self.prefs = prefs
+        self.folderApps = folderApps
+        folders = store.folders
+    }
+
     func folder(_ id: UUID) -> Folder? { folders.first { $0.id == id } }
 
+    func folder(at url: URL) -> Folder? {
+        folders.first { appURL($0).standardizedFileURL.path == url.standardizedFileURL.path }
+    }
+
+    func appURL(_ folder: Folder) -> URL {
+        folderApps.appending(path: "\(folder.name).app", directoryHint: .isDirectory)
+    }
+
     @discardableResult
-    func makeFolder(target: URL, dragged: URL) throws -> Folder { fatalError("integration") }
+    func makeFolder(target: URL, dragged: URL) throws -> Folder {
+        try makeFolder(name: "Folder", apps: [target, dragged], at: target)
+    }
+
     @discardableResult
-    func makeFolder(name: String, apps: [URL]) throws -> Folder { fatalError("integration") }
-    func add(_ apps: [URL], to id: UUID) throws { fatalError("integration") }
+    func makeFolder(name: String, apps: [URL]) throws -> Folder {
+        try makeFolder(name: name, apps: apps, at: apps.first)
+    }
+
+    private func makeFolder(name: String, apps: [URL], at anchor: URL?) throws -> Folder {
+        let refs = usable(apps)
+        guard Set(refs.map(\.path)).count >= 2 else { throw NestError.needsTwoApps }
+        defer { folders = store.folders }
+        let folder = try store.create(name: name, apps: refs)
+        do {
+            let stub = try stubs.build(folder)
+            try dock.apply(
+                removing: pinned(refs), inserting: [stub],
+                at: anchor.flatMap(AppRef.init(url:)).flatMap { pinned([$0]).first })
+        } catch {
+            try? stubs.delete(folder.id)
+            try? store.delete(folder.id)
+            throw error
+        }
+        return folder
+    }
+
+    func add(_ apps: [URL], to id: UUID) throws {
+        guard let before = folder(id) else { throw FolderStoreError.unknownFolder(id) }
+        let new = usable(apps).filter { app in !before.apps.contains { $0.path == app.path } }
+        guard !new.isEmpty else { return }
+        defer { folders = store.folders }
+        for app in new { try store.add(app, to: id) }
+        try refresh(id, since: before, removing: pinned(new))
+    }
+
     /// Returns the app to the Dock beside the folder. Dissolves the folder at one app left.
-    func remove(_ app: AppRef, from id: UUID) throws { fatalError("integration") }
-    func rename(_ id: UUID, to name: String) throws { fatalError("integration") }
-    func move(in id: UUID, from: Int, to: Int) throws { fatalError("integration") }
-    func restoreDock() throws { fatalError("integration") }
+    func remove(_ app: AppRef, from id: UUID) throws {
+        guard let before = folder(id) else { throw FolderStoreError.unknownFolder(id) }
+        defer { folders = store.folders }
+        let returned = try store.remove(app, from: id).compactMap { $0.resolvedURL() }
+        if store.folders.contains(where: { $0.id == id }) {
+            try refresh(id, since: before, inserting: returned)
+        } else {
+            let stub = appURL(before)
+            try dock.apply(removing: [stub], inserting: returned, at: stub)
+            try stubs.delete(id)
+        }
+    }
+
+    func rename(_ id: UUID, to name: String) throws {
+        guard let before = folder(id), before.name != name else { return }
+        defer { folders = store.folders }
+        try store.rename(id, to: name)
+        guard let after = store.folders.first(where: { $0.id == id }), after.name != before.name
+        else { return }
+        let old = appURL(before)
+        let stub = try stubs.build(after)
+        try dock.apply(removing: [old], inserting: [stub], at: old)
+    }
+
+    func move(in id: UUID, from: Int, to: Int) throws {
+        guard let before = folder(id) else { throw FolderStoreError.unknownFolder(id) }
+        defer { folders = store.folders }
+        try store.move(in: id, from: from, to: to)
+        try refresh(id, since: before)
+    }
+
+    /// Puts back the Dock from before Nest, then deletes every folder.
+    func restoreDock() throws {
+        defer { folders = store.folders }
+        try dock.restoreOriginal()
+        for folder in store.folders {
+            try stubs.delete(folder.id)
+            try store.delete(folder.id)
+        }
+    }
+
+    /// Handles apps that were dropped on folder apps.
+    func drainInbox() throws {
+        let files = FileManager.default
+        let requests = (try? files.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil))
+        for file in requests ?? [] where file.pathExtension == "json" {
+            let request = try? JSONDecoder().decode(AddRequest.self, from: Data(contentsOf: file))
+            try? files.removeItem(at: file)
+            guard let request, folder(request.folder) != nil else { continue }
+            try add(request.paths.map { URL(filePath: $0) }, to: request.folder)
+        }
+    }
+
+    /// Rebuilds the folder app only when its icon (the first four apps) changed.
+    private func refresh(
+        _ id: UUID, since before: Folder, removing: [URL] = [], inserting: [URL] = []
+    ) throws {
+        guard let after = store.folders.first(where: { $0.id == id }) else { return }
+        let stub = appURL(after)
+        let iconChanged = after.apps.prefix(4) != before.apps.prefix(4)
+        if iconChanged { try stubs.build(after) }
+        let missing = inserting.contains { url in !dockURLs.contains { $0.path == url.path } }
+        if !removing.isEmpty || missing {
+            try dock.apply(removing: removing, inserting: inserting, at: stub)
+        } else if iconChanged {
+            prefs.restart()
+        }
+    }
+
+    private var dockURLs: [URL] {
+        (prefs.read() ?? []).compactMap { DockEditor.url(of: $0)?.standardizedFileURL }
+    }
+
+    /// The Dock's own entries for these apps. Safari has several paths, so an app that is not
+    /// found by path is looked up by bundle id.
+    private func pinned(_ apps: [AppRef]) -> [URL] {
+        let urls = dockURLs
+        return apps.compactMap { app in
+            urls.first { $0.path == app.path }
+                ?? urls.first {
+                    app.bundleID != nil && Bundle(url: $0)?.bundleIdentifier == app.bundleID
+                }
+        }
+    }
+
+    /// Real apps only: not Finder, not Nest, not another folder.
+    private func usable(_ apps: [URL]) -> [AppRef] {
+        apps.compactMap(AppRef.init(url:)).filter {
+            $0.bundleID != "com.apple.finder" && $0.bundleID != NestPaths.bundleID
+                && folder(at: URL(filePath: $0.path)) == nil
+        }
+    }
 }

@@ -1,8 +1,17 @@
 import AppKit
 import SwiftUI
 
-/// The Dock icon of a folder: a frosted glass tile holding its first four apps.
+/// The Dock icon of a folder: a clear glass tile holding its first four apps.
 public enum FolderIcon {
+    /// The icon at every size the Dock and Finder ask for.
+    public static func image(apps: [URL]) -> NSImage {
+        let image = NSImage(size: NSSize(width: 1024, height: 1024))
+        for size in [1024, 512, 256, 128, 64, 32] {
+            image.addRepresentations(render(apps: apps, size: size).representations)
+        }
+        return image
+    }
+
     /// `size` is in pixels. The tile follows Apple's icon grid: 824 of 1024, centred.
     public static func render(apps: [URL], size: Int) -> NSImage {
         let bitmap = NSBitmapImageRep(
@@ -28,34 +37,25 @@ public enum FolderIcon {
         return image
     }
 
-    /// Frosted glass, but opaque: macOS shrinks any app icon with a translucent tile and puts it on
-    /// a tile of its own.
+    /// See-through, so it only looks right as a custom icon (`NSWorkspace.setIcon`): macOS shrinks a
+    /// translucent icon that comes from the bundle and puts it on a tile of its own.
     private static func drawTile(_ context: CGContext, pixel: CGFloat) {
         let rect = CGRect(x: 100, y: 100, width: 824, height: 824)
         let tile = Path(roundedRect: rect, cornerRadius: 212, style: .continuous).cgPath
-
-        context.saveGState()
-        context.setShadow(
-            offset: CGSize(width: 0, height: -10 / pixel), blur: 24 / pixel,
-            color: CGColor(gray: 0, alpha: 0.3))
-        context.setFillColor(glass(0.7))
-        context.addPath(tile)
-        context.fillPath()
-        context.restoreGState()
 
         context.saveGState()
         context.addPath(tile)
         context.clip()
         let top = CGPoint(x: 512, y: 924)
         let bottom = CGPoint(x: 512, y: 100)
-        fill(context, [glass(0.86), glass(0.62)], from: top, to: bottom)
+        fill(context, [glass(1, 0.42), glass(0.85, 0.26)], from: top, to: bottom)
         // Light caught by the rim: bright at two opposite corners, faint between them.
         context.addPath(tile)
         context.setLineWidth(2 * max(9, pixel))
         context.replacePathWithStrokedPath()
         context.clip()
         fill(
-            context, [glass(1, 0.95), glass(1, 0.3), glass(1, 0.7)],
+            context, [glass(1, 0.9), glass(1, 0.2), glass(1, 0.6)],
             from: CGPoint(x: 250, y: 924), to: CGPoint(x: 774, y: 100))
         context.restoreGState()
     }

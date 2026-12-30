@@ -5,6 +5,8 @@ public struct StubError: LocalizedError {
 }
 
 /// Writes the small app that stands for a folder in the Dock.
+/// Main actor only: `NSWorkspace.setIcon` fails or crashes when used from several threads.
+@MainActor
 public struct StubBuilder {
     private let directory: URL
     private let stubBinary: URL
@@ -27,7 +29,7 @@ public struct StubBuilder {
         defer { try? files.removeItem(at: work) }
 
         let new = work.appending(path: "new.app")
-        try write(folder, to: new, iconset: work.appending(path: "icon.iconset"))
+        try write(folder, to: new)
 
         let target = directory.appending(path: Self.fileName(folder.name) + ".app")
         var moved: [(from: URL, to: URL)] = []
@@ -63,13 +65,11 @@ public struct StubBuilder {
         return safe.isEmpty ? "Folder" : String(safe)
     }
 
-    private func write(_ folder: Folder, to app: URL, iconset: URL) throws {
+    private func write(_ folder: Folder, to app: URL) throws {
         let contents = app.appending(path: "Contents")
         let binary = contents.appending(path: "MacOS/NestStub")
-        let resources = contents.appending(path: "Resources")
-        for directory in [binary.deletingLastPathComponent(), resources, iconset] {
-            try files.createDirectory(at: directory, withIntermediateDirectories: true)
-        }
+        try files.createDirectory(
+            at: binary.deletingLastPathComponent(), withIntermediateDirectories: true)
 
         // Written, not copied: a copy would carry over the download quarantine of Nest itself,
         // and macOS would refuse to open the folder.
@@ -78,7 +78,6 @@ public struct StubBuilder {
 
         let info: [String: Any] = [
             "CFBundleExecutable": "NestStub",
-            "CFBundleIconFile": "icon",
             "CFBundleIdentifier": "dev.nest.folder.\(folder.id.uuidString)",
             "CFBundleInfoDictionaryVersion": "6.0",
             "CFBundleName": folder.name,
@@ -100,18 +99,14 @@ public struct StubBuilder {
         try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
             .write(to: contents.appending(path: "Info.plist"))
 
-        let apps = folder.apps.compactMap { $0.resolvedURL() }
-        for points in [16, 32, 128, 256, 512] {
-            for (scale, suffix) in [(1, ""), (2, "@2x")] {
-                let image = FolderIcon.render(apps: apps, size: points * scale)
-                let bitmap = image.representations.first as? NSBitmapImageRep
-                try bitmap?.representation(using: .png, properties: [:])?
-                    .write(to: iconset.appending(path: "icon_\(points)x\(points)\(suffix).png"))
-            }
-        }
-        let icon = resources.appending(path: "icon.icns")
-        try run("/usr/bin/iconutil", "-c", "icns", "-o", icon.path, iconset.path)
         try run("/usr/bin/codesign", "--force", "--sign", "-", app.path)
+
+        // After signing, because a custom icon is not part of the signature. The program itself
+        // stays validly signed, which is what macOS checks to launch a locally made app.
+        let icon = FolderIcon.image(apps: folder.apps.compactMap { $0.resolvedURL() })
+        guard NSWorkspace.shared.setIcon(icon, forFile: app.path) else {
+            throw StubError(errorDescription: "Could not set the folder's icon.")
+        }
     }
 
     private func run(_ tool: String, _ arguments: String...) throws {

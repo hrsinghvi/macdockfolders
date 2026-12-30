@@ -49,6 +49,12 @@ public final class FolderStore {
         return returned
     }
 
+    public func delete(_ id: UUID) throws {
+        var new = folders
+        new.remove(at: try index(of: id))
+        try save(new)
+    }
+
     /// `to` is the app's index after the move.
     public func move(in id: UUID, from: Int, to: Int) throws {
         try update(id) { folder in
