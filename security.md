@@ -18,7 +18,7 @@ Folder list stored locally in `~/Library/Application Support/Nest`. No accounts,
 - Sanitize folder names before using them as file names.
 
 ## Release
-Unnotarized. Publish a SHA-256 for each zip. Users can build from source.
+Not notarized (no paid Apple account). Signed with a self-made certificate, "Nest Local Signing", so the Dock permission survives updates; its private key stays in the maintainer's Keychain. Publish a SHA-256 for each zip. Users can build from source.
 
 ## Reporting
 Open a GitHub issue, or use GitHub private vulnerability reporting.

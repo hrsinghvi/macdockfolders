@@ -1,0 +1,20 @@
+#!/bin/sh
+# Build the download for a GitHub release: scripts/release.sh <version>
+#
+# Signs with a certificate named "Nest Local Signing", because macOS ties the Dock permission to
+# the signature: with ad hoc signing, everyone would have to grant it again after every update.
+# To make one: Keychain Access > Certificate Assistant > Create a Certificate,
+# name "Nest Local Signing", type "Code Signing". Keep it: a new one resets the permission too.
+set -eu
+cd "$(dirname "$0")/.."
+version=${1:?usage: scripts/release.sh <version>}
+scripts/check.sh
+
+NEST_SIGN_ID=${NEST_SIGN_ID:-Nest Local Signing} NEST_ARCHS="--arch arm64 --arch x86_64" \
+    scripts/build.sh "$version"
+codesign --verify --strict dist/Nest.app
+
+zip=dist/Nest-$version.zip
+rm -f "$zip"
+ditto -c -k --keepParent dist/Nest.app "$zip"
+shasum -a 256 "$zip"

@@ -6,6 +6,10 @@
 	<string>en</string>
 	<key>CFBundleExecutable</key>
 	<string>Nest</string>
+	<key>CFBundleIconFile</key>
+	<string>Nest</string>
+	<key>CFBundleIconName</key>
+	<string>Nest</string>
 	<key>CFBundleIdentifier</key>
 	<string>dev.nest.app</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -31,6 +35,8 @@
 	<string>0.1.0</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>MIT License</string>
 	<key>LSUIElement</key>
 	<true/>
 </dict>
