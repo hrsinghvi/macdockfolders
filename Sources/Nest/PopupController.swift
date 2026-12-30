@@ -11,6 +11,7 @@ final class PopupController {
     }
 
     private let coordinator: Coordinator
+    private let session: DockSession
     private var open: Open?
     private var monitors: [Any] = []
     /// The folder whose own Dock icon was just clicked to close it, and when.
@@ -25,8 +26,9 @@ final class PopupController {
     /// The folder icon whose click was already dealt with here, before its folder app asks.
     private var handled: (id: UUID, at: Date)?
 
-    init(coordinator: Coordinator) {
+    init(coordinator: Coordinator, session: DockSession) {
         self.coordinator = coordinator
+        self.session = session
         // Watching clicks, unlike reading the Dock, needs no permission.
         NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) {
             [weak self] event in
@@ -42,7 +44,7 @@ final class PopupController {
         guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
             DockInspector.isNear(point),
             let icon = DockInspector.items().first(where: { $0.frame.contains(point) }),
-            let folder = coordinator.folder(at: icon.url)
+            let folder = session.folder(at: icon.url)
         else { return }
         pressed = (folder.id, point, .now)
     }
@@ -90,7 +92,7 @@ final class PopupController {
 
         let edge = menuBarItem == nil ? DockInspector.edge : .top
         icon = DockInspector.Tracker()
-        let live = menuBarItem == nil ? icon.frame(of: app(folder)) : menuBarItem
+        let live = menuBarItem == nil ? icon.frame(of: session.tile(of: folder)) : menuBarItem
         guard let screen = Self.screen(nearest: live ?? CGRect(origin: lastClick, size: .zero))
         else { return }
         let anchor =
@@ -100,22 +102,33 @@ final class PopupController {
             }
             ?? PopupPlacement.guess(
                 at: lastClick, tile: DockInspector.tileSize, screen: screen.frame, edge: edge)
+        // Without the room the Dock takes: whether it hides changes while the popup is open.
+        var visible = screen.frame
+        visible.size.height = screen.visibleFrame.maxY - visible.minY
+        let edit = { [session] change in try session.edit(id, change) }
         let model = PopupModel(
             load: { [coordinator] in coordinator.folder(id) },
-            anchor: anchor, screen: screen.frame, visible: screen.visibleFrame,
+            anchor: anchor, screen: screen.frame, visible: visible,
             edge: edge,
             actions: .init(
                 launch: {
                     NSWorkspace.shared.openApplication(at: $0, configuration: .init())
                 },
-                remove: { [coordinator] in try coordinator.remove($0, from: id) },
-                rename: { [coordinator] in try coordinator.rename(id, to: $0) },
-                move: { [coordinator] in try coordinator.move(in: id, from: $0, to: $1) },
+                remove: { [coordinator] app in
+                    try edit { try coordinator.remove(app, from: id) }
+                },
+                rename: { [coordinator] name in
+                    try edit { try coordinator.rename(id, to: name) }
+                },
+                move: { [coordinator] from, to in
+                    try edit { try coordinator.move(in: id, from: from, to: to) }
+                },
                 close: { [weak self] in self?.close() }))
 
         let panel = PopupPanel(model: model, screen: screen)
         panel.title = folder.name
         open = Open(id: id, model: model, panel: panel)
+        session.popupOpened(inDock: menuBarItem == nil)
         panel.makeKeyAndOrderFront(nil)
         watchClicks()
         if menuBarItem == nil {
@@ -139,6 +152,7 @@ final class PopupController {
         open.model.finishDrop()
         open.model.commitName()
         open.model.shown = false
+        session.popupClosed()
         open.panel.ignoresMouseEvents = true
         Task {
             try? await Task.sleep(for: .milliseconds(170))
@@ -178,12 +192,10 @@ final class PopupController {
 
     @objc private func followIcon() {
         guard let open, let folder = coordinator.folder(open.id),
-            let frame = icon.frame(of: app(folder))
+            let frame = icon.frame(of: session.tile(of: folder))
         else { return }
         open.model.follow(icon: frame)
     }
-
-    private func app(_ folder: Folder) -> URL { coordinator.appURL(folder).standardizedFileURL }
 
     /// Nearest rather than containing: an auto-hidden Dock's icons are off screen.
     private static func screen(nearest anchor: CGRect) -> NSScreen? {

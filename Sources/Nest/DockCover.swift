@@ -1,17 +1,19 @@
 import AppKit
 import NestCore
 
-/// The folder that forms under the pointer once letting go would merge, as on iPhone. After the
-/// drop it stays until the real folder is in the Dock, which covers the Dock's restart.
+/// A folder icon drawn over a Dock icon. It forms under the pointer once letting go would merge, as
+/// on iPhone, and then stands in for the real icon until the Dock has it.
 /// Sits above the Dock and below the icon being dragged.
 ///
 /// Animated by Core Animation, outside this process, so building a folder can't make it stutter.
-final class MergeHint: NSObject {
+final class DockCover: NSObject {
     /// The panel is larger than the icon by this much, so the preview can grow.
     private static let room: CGFloat = 1.6
 
     private let preview: (_ target: URL, _ dragged: URL) -> NSImage
     private let layer = CALayer()
+    /// Blurs the icon underneath, which would show through the glass.
+    private let backdrop = NSVisualEffectView()
     private var panel: NSPanel?
     private var link: CADisplayLink?
     private var tracker = DockInspector.Tracker()
@@ -21,8 +23,24 @@ final class MergeHint: NSObject {
     /// The icon the panel sits on. Outlives `target` by the fade.
     private var tracked: URL?
 
-    init(preview: @escaping (_ target: URL, _ dragged: URL) -> NSImage) {
+    init(preview: @escaping (_ target: URL, _ dragged: URL) -> NSImage = { _, _ in NSImage() }) {
         self.preview = preview
+    }
+
+    /// Covers an icon at once.
+    func cover(_ icon: URL, with image: NSImage) {
+        guard let frame = DockInspector.Tracker().frame(of: icon) else { return }
+        if panel == nil { panel = makePanel() }
+        track(icon)
+        place(frame)
+        update(image)
+        backdrop.isHidden = false
+        panel?.orderFrontRegardless()
+        animate(scale: 1, opacity: 1, duration: 0.15, bounce: 0)
+    }
+
+    func update(_ image: NSImage) {
+        layer.contents = image
     }
 
     /// Draws the preview ahead of time: loading icons is too slow for the moment it appears.
@@ -53,7 +71,10 @@ final class MergeHint: NSObject {
     }
 
     /// The drop: shrinks to the size of the folder that is about to replace it.
-    func settle() { animate(scale: 1, opacity: 1, duration: 0.25, bounce: 0.2) }
+    func settle() {
+        animate(scale: 1, opacity: 1, duration: 0.25, bounce: 0.2)
+        backdrop.isHidden = false
+    }
 
     /// Hands over to the real folder, which is in the Dock now.
     func finish(on folder: URL) {
@@ -68,6 +89,7 @@ final class MergeHint: NSObject {
         guard target != nil else { return }
         target = nil
         prepared = nil
+        backdrop.isHidden = true
         animate(scale: scale, opacity: 0, duration: 0.15, bounce: 0)
         Task {
             try? await Task.sleep(for: .milliseconds(160))
@@ -91,19 +113,16 @@ final class MergeHint: NSObject {
         link?.add(to: .main, forMode: .common)
     }
 
-    /// Holds still while the Dock restarts or is hidden: there is no icon to follow.
+    /// Holds still while the Dock restarts: there is no icon to follow.
     @objc private func follow() {
-        guard let tracked, let frame = tracker.frame(of: tracked),
-            NSScreen.screens.contains(where: { $0.frame.intersects(frame) })
-        else { return }
-        place(frame)
+        if let tracked, let frame = tracker.frame(of: tracked) { place(frame) }
     }
 
     private func place(_ item: CGRect) {
-        // Dock items are longer than their icon, with the blank part on the side facing the screen.
-        let side = min(item.width, item.height)
-        var icon = CGRect(origin: item.origin, size: CGSize(width: side, height: side))
-        if DockInspector.edge == .right { icon.origin.x = item.maxX - side }
+        // The icon sits in the middle of its Dock item, a little smaller than the item is wide.
+        let side = min(item.width, item.height) - 4
+        let icon = CGRect(
+            x: item.midX - side / 2, y: item.midY - side / 2, width: side, height: side)
         let margin = side * (Self.room - 1) / 2
         let frame = icon.insetBy(dx: -margin, dy: -margin)
         guard let panel, panel.frame != frame else { return }
@@ -112,7 +131,21 @@ final class MergeHint: NSObject {
         panel.setFrame(frame, display: false)
         layer.bounds = CGRect(origin: .zero, size: icon.size)
         layer.position = CGPoint(x: frame.width / 2, y: frame.height / 2)
+        // The tile fills 824 of an icon's 1024 points.
+        let tile = side * 824 / 1024
+        backdrop.frame = CGRect(
+            x: (frame.width - tile) / 2, y: (frame.height - tile) / 2, width: tile, height: tile)
+        backdrop.maskImage = Self.mask(tile)
         CATransaction.commit()
+    }
+
+    private static func mask(_ side: CGFloat) -> NSImage {
+        NSImage(size: CGSize(width: side, height: side), flipped: false) { rect in
+            NSBezierPath(
+                roundedRect: rect, xRadius: side * 212 / 824, yRadius: side * 212 / 824
+            ).fill()
+            return true
+        }
     }
 
     private func animate(scale: CGFloat, opacity: Float, duration: TimeInterval, bounce: CGFloat) {
@@ -148,7 +181,16 @@ final class MergeHint: NSObject {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         let view = NSView()
         view.wantsLayer = true
-        view.layer?.addSublayer(layer)
+        backdrop.material = .hudWindow
+        backdrop.blendingMode = .behindWindow
+        backdrop.state = .active
+        backdrop.isHidden = true
+        view.addSubview(backdrop)
+        let front = NSView()
+        front.wantsLayer = true
+        front.autoresizingMask = [.width, .height]
+        view.addSubview(front)
+        front.layer?.addSublayer(layer)
         layer.contentsGravity = .resizeAspect
         layer.minificationFilter = .trilinear
         panel.contentView = view

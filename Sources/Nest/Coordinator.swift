@@ -15,7 +15,6 @@ final class Coordinator {
 
     @ObservationIgnored private let store: FolderStore
     @ObservationIgnored private let stubs: StubBuilder
-    @ObservationIgnored private let prefs: any DockPreferences
     @ObservationIgnored private let dock: DockEditor
     @ObservationIgnored private let inbox: URL
     @ObservationIgnored private let folderApps: URL
@@ -29,10 +28,14 @@ final class Coordinator {
         stubs = StubBuilder(directory: folderApps, stubBinary: stubBinary)
         dock = DockEditor(prefs: prefs, backups: support.appending(path: "backups"))
         inbox = support.appending(path: "inbox")
-        self.prefs = prefs
         self.folderApps = folderApps
         folders = store.folders
     }
+
+    /// Until `releaseDock()`, changes are saved but the Dock itself stays as it is.
+    func holdDock() { dock.hold() }
+    func releaseDock() throws { try dock.release() }
+    var hasHeldEdits: Bool { dock.hasHeldEdits }
 
     func folder(_ id: UUID) -> Folder? { folders.first { $0.id == id } }
 
@@ -164,12 +167,10 @@ final class Coordinator {
         let stub = appURL(after)
         let iconChanged = after.apps.prefix(4) != before.apps.prefix(4)
         if iconChanged { try stubs.build(after) }
-        let missing = inserting.contains { url in !dockURLs.contains { $0.path == url.path } }
-        if !removing.isEmpty || missing {
-            try dock.apply(removing: removing, inserting: inserting, at: stub)
-        } else if iconChanged {
-            prefs.restart()
-        }
+        // Entered anew, or the Dock keeps showing the old icon from its cache.
+        let renewed = iconChanged && isInDock(after) ? [stub] : []
+        try dock.apply(
+            removing: removing + renewed, inserting: inserting + renewed, at: stub)
     }
 
     /// A name no folder has and no file in the way, such as a folder app left by an older Nest.
@@ -180,7 +181,7 @@ final class Coordinator {
     }
 
     private var dockURLs: [URL] {
-        (prefs.read() ?? []).compactMap { DockEditor.url(of: $0)?.standardizedFileURL }
+        (dock.entries ?? []).compactMap { DockEditor.url(of: $0)?.standardizedFileURL }
     }
 
     /// The Dock's own entries for these apps. Safari has several paths, so an app that is not

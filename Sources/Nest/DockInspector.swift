@@ -1,7 +1,8 @@
 import AppKit
 import NestCore
 
-/// Reads Dock icon positions through Accessibility. Reads the Dock only, stores nothing.
+/// Reads Dock icon positions through Accessibility, and unpins apps through their Dock menu.
+/// Touches the Dock only, stores nothing.
 enum DockInspector {
     static var isTrusted: Bool { AXIsProcessTrusted() }
 
@@ -29,9 +30,7 @@ enum DockInspector {
 
         /// Nil without permission, or while the Dock restarts.
         func frame(of app: URL) -> CGRect? {
-            if let element, let item = DockInspector.item(element), item.url.path == app.path {
-                return item.frame
-            }
+            if let element, let item = DockInspector.item(element) { return item.frame }
             element = nil
             guard lastSearch.timeIntervalSinceNow < -0.1 else { return nil }
             lastSearch = .now
@@ -56,6 +55,40 @@ enum DockInspector {
 
     /// App icons in the Dock. Empty without Accessibility permission.
     static func items() -> [DockItem] { elements().compactMap(item) }
+
+    /// Has the Dock remove an icon by itself, which it does without a restart: it closes the gap
+    /// smoothly. A running app would keep its icon, so it is left alone.
+    static func unpin(_ app: URL) async {
+        let running = NSWorkspace.shared.runningApplications.contains {
+            $0.bundleURL?.standardizedFileURL.path == app.path
+        }
+        guard !running,
+            let title = Bundle(path: "/System/Library/CoreServices/Dock.app")?.localizedString(
+                forKey: "REMOVE_FROM_DOCK", value: nil, table: "DockMenus",
+                localizations: Locale.preferredLanguages.map(Locale.Language.init)),
+            // A dragged icon takes a moment to return to its place.
+            let icon = await soon({ elements().first { item($0)?.url.path == app.path } }),
+            AXUIElementPerformAction(icon, kAXShowMenuAction as CFString) == .success,
+            let menu = await soon({ children(icon).first })
+        else { return }
+        // By its exact name only: the menu can also quit apps.
+        let remove = children(menu).flatMap(children).flatMap(children).first {
+            attribute($0, kAXTitleAttribute) as? String == title
+        }
+        if let remove {
+            AXUIElementPerformAction(remove, kAXPressAction as CFString)
+        } else {
+            AXUIElementPerformAction(menu, kAXCancelAction as CFString)
+        }
+    }
+
+    private static func soon(_ find: () -> AXUIElement?) async -> AXUIElement? {
+        for _ in 0..<100 {
+            if let found = find() { return found }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return nil
+    }
 
     private static func elements() -> [AXUIElement] {
         guard isTrusted,

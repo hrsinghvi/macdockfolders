@@ -167,3 +167,28 @@ private func equal(_ a: [DockEntry]?, _ b: [DockEntry]?) -> Bool {
     #expect(equal(dock.entries, first))
     #expect(dock.restarts == 3)
 }
+
+@Test func heldEditsAreAppliedTogether() throws {
+    let dock = FakeDock([tile("A"), tile("B"), tile("C")])
+    let editor = DockEditor(prefs: dock, backups: backupsDirectory())
+    editor.hold()
+    try editor.apply(removing: [app("A"), app("B")], inserting: [app("S")], at: app("B"))
+    try editor.apply(removing: [app("S")], inserting: [app("T")], at: app("S"))
+    #expect(dock.restarts == 0 && dock.names == ["A", "B", "C"])
+    #expect(editor.entries?.count == 2)
+    // The user moves things around in the meantime.
+    dock.entries = [tile("C"), tile("D"), tile("B"), tile("A")]
+    try editor.release()
+    #expect(dock.names == ["C", "D", "T"])
+    #expect(dock.restarts == 1 && !editor.hasHeldEdits)
+    try editor.release()
+    #expect(dock.restarts == 1)
+}
+
+@Test func replacingAnAppWithItselfRenewsItsEntry() throws {
+    let dock = FakeDock([tile("A"), tile("B")])
+    let editor = DockEditor(prefs: dock, backups: backupsDirectory())
+    try editor.apply(removing: [app("A")], inserting: [app("A")], at: app("A"))
+    #expect(dock.names == ["A", "B"])
+    #expect(dock.entries?.first?["GUID"] as? Int != 42)
+}

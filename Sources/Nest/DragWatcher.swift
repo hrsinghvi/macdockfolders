@@ -3,13 +3,12 @@ import NestCore
 
 /// Notices when an app is dropped on a Dock icon. Mouse only; keeps nothing after a drag.
 final class DragWatcher {
-    /// Lets the Dock end the drag before it is restarted.
-    private static let settleDelay: Duration = .milliseconds(50)
-
-    /// Merges, and returns the folder once it is in the Dock.
-    private let onDrop: (_ dragged: URL, _ target: URL) async -> URL?
+    /// Merges, and may keep the preview as the cover of the folder's icon.
+    private let onDrop: (_ dragged: URL, _ target: URL, _ preview: DockCover) -> Void
+    private let preview: (_ target: URL, _ dragged: URL) -> NSImage
     private let pasteboard = NSPasteboard(name: .drag)
-    private let hint: MergeHint
+    /// A new one for each drag.
+    private var hint: DockCover
     private var monitor: Any?
 
     // The current drag.
@@ -22,9 +21,10 @@ final class DragWatcher {
 
     init(
         preview: @escaping (_ target: URL, _ dragged: URL) -> NSImage,
-        onDrop: @escaping (_ dragged: URL, _ target: URL) async -> URL?
+        onDrop: @escaping (_ dragged: URL, _ target: URL, _ preview: DockCover) -> Void
     ) {
-        hint = MergeHint(preview: preview)
+        self.preview = preview
+        hint = DockCover(preview: preview)
         self.onDrop = onDrop
     }
 
@@ -111,14 +111,10 @@ final class DragWatcher {
         hint.show(target, with: dragged)
         hint.settle()
         endDrag()
-        Task {
-            try? await Task.sleep(for: Self.settleDelay)
-            if let folder = await onDrop(dragged, target.url) {
-                hint.finish(on: folder)
-            } else {
-                hint.hide()
-            }
-        }
+        let cover = hint
+        hint = DockCover(preview: preview)
+        // Next turn, so that the preview starts to settle before the folder is built.
+        DispatchQueue.main.async { self.onDrop(dragged, target.url, cover) }
     }
 
     private func draggedApp() -> URL? {

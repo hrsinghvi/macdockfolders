@@ -20,6 +20,7 @@ struct NestApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var coordinator: Coordinator?
     private(set) var popup: PopupController?
+    private var session: DockSession?
     private var watcher: DragWatcher?
     private var menuBarItem: MenuBarItem?
     private var settings: NSWindow?
@@ -29,7 +30,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             let coordinator = try Coordinator()
             self.coordinator = coordinator
-            popup = PopupController(coordinator: coordinator)
+            let session = DockSession(coordinator: coordinator) { [weak self] in
+                self?.popup?.show($0, naming: false)
+            }
+            self.session = session
+            popup = PopupController(coordinator: coordinator, session: session)
         } catch {
             // Reported in applicationDidFinishLaunching, once alerts can be shown.
         }
@@ -52,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onSettings: { [weak self] in self?.showSettings() })
         let watcher = DragWatcher(
             preview: { [weak self] in self?.preview($0, $1) ?? NSImage() },
-            onDrop: { [weak self] in await self?.dropped($0, on: $1) })
+            onDrop: { [weak self] in self?.dropped($0, on: $1, preview: $2) })
         self.watcher = watcher
         Task {
             // macOS doesn't announce when the permission is granted.
@@ -65,6 +70,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         drainInbox()
         if coordinator.folders.isEmpty || !DockInspector.isTrusted { showSettings() }
     }
+
+    func applicationWillTerminate(_: Notification) { session?.finish() }
 
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
         showSettings()
@@ -99,40 +106,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// What the Dock icon will look like if `dragged` is dropped on `target`.
     private func preview(_ target: URL, _ dragged: URL) -> NSImage {
-        let inside = coordinator?.folder(at: target)?.apps.compactMap { $0.resolvedURL() }
-        return FolderIcon.render(apps: (inside ?? [target]) + [dragged], size: 512)
+        let inside = session?.folder(at: target)?.apps.compactMap { $0.resolvedURL() }
+        let new = inside?.contains { $0.path == dragged.path } == true ? [] : [dragged]
+        return FolderIcon.render(apps: (inside ?? [target]) + new, size: 512)
     }
 
-    /// Returns the folder once the Dock shows it, or nil when nothing was merged.
-    private func dropped(_ dragged: URL, on target: URL) async -> URL? {
-        guard let coordinator, coordinator.folder(at: dragged) == nil else { return nil }
-        do {
-            if let folder = coordinator.folder(at: target) {
-                try coordinator.add([dragged], to: folder.id)
-                return await inDock(folder)
+    private func dropped(_ dragged: URL, on target: URL, preview: DockCover) {
+        guard let coordinator, let session else { return }
+        var used = false
+        attempt {
+            if let folder = session.folder(at: target) {
+                let covered = session.isCovered(folder.id)
+                try session.edit(folder.id, preview: covered ? nil : preview) {
+                    try coordinator.add([dragged], to: folder.id)
+                }
+                used = !covered && session.isCovered(folder.id)
+            } else {
+                let folder = try session.merge(dragged, onto: target, preview: preview)
+                used = true
+                popup?.show(folder.id, naming: true)
             }
-            let folder = try coordinator.makeFolder(target: target, dragged: dragged)
-            let url = await inDock(folder)
-            popup?.show(folder.id, naming: true)
-            return url
-        } catch {
-            // Later, so the preview is gone before the alert blocks.
-            Task { NSApp.presentError(error) }
-            return nil
+            Task { await DockInspector.unpin(dragged) }
+        } failed: {
+            preview.hide()
         }
+        if !used { preview.hide() }
     }
 
-    /// Waits for the Dock to come back after a change.
-    private func inDock(_ folder: Folder) async -> URL? {
-        guard let url = coordinator?.appURL(folder).standardizedFileURL else { return nil }
-        for _ in 0..<100 {
-            if DockInspector.items().contains(where: { $0.url.path == url.path }) { break }
-            try? await Task.sleep(for: .milliseconds(30))
+    private func attempt(_ work: () throws -> Void, failed: () -> Void = {}) {
+        do { try work() } catch {
+            failed()
+            NSApp.presentError(error)
         }
-        return url
-    }
-
-    private func attempt(_ work: () throws -> Void) {
-        do { try work() } catch { NSApp.presentError(error) }
     }
 }

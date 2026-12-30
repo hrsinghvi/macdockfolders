@@ -63,7 +63,8 @@ Failure even if it "works": popup feels unlike Apple's; a user loses their Dock 
 | `FolderStore` | Folders and their apps, JSON in Application Support. Source of truth. |
 | `StubBuilder` | Writes `~/Applications/Nest/<Name>.app`: tiny launcher, ad-hoc signed, with a see-through custom icon (macOS puts its own tile behind translucent bundle icons). Click sends `nest://open?folder=<id>` to Nest. |
 | `DockEditor` | Reads and writes `com.apple.dock` `persistent-apps`, backs it up, restarts the Dock. |
-| `DragWatcher`, `DragTracker`, `MergeHint` | Follow a drag over live Dock icons, decide merge or reorder, preview the folder. |
+| `DragWatcher`, `DragTracker`, `DockCover` | Follow a drag over live Dock icons, decide merge or reorder, preview the folder. |
+| `DockSession`, `DockHiding`, `ClickTap` | Hold Dock changes back while folders are edited: keep the Dock on screen, cover icons that are out of date, take clicks on them. |
 | `PopupController` | Non-activating panel positioned at the folder, hosting SwiftUI. |
 | `SettingsView`, `MenuBarItem` | Settings window and menu bar item. |
 
@@ -74,7 +75,9 @@ Recorded on macOS 27.0.1 with magnification and auto-hide on.
 - **Merge rule:** the Dock slides an icon aside as soon as the pointer enters it, and magnification moves the others. So each icon's frame is remembered from the moment the pointer enters it. Resting 0.5 s within the middle 60% of that frame, or of where the icon is now, merges; Option merges at once; anything else is a reorder. A folder preview appears when letting go would merge.
 - **Dock restarts:** a Dock that is asked to quit saves its old list over ours if the last change was under about 2 seconds ago, which made folders vanish. It is killed instead (`killall -KILL`).
 - **Popup position:** follows the icon's middle along the Dock every frame and never moves toward it, so magnification and auto-hide don't make it bob. From the menu bar it hangs from Nest's icon.
-- **Merge animation:** the folder preview stays on screen from before the drop until the Dock is back with the real folder, animated by Core Animation so building the folder (0.15 s) cannot make it stutter. The Dock is restarted 0.05 s after the drop; the list is written before and right after, so a late save by the Dock cannot win.
+- **One restart, out of sight:** the Dock only learns of a change by restarting, which hides it and looks choppy. So changes wait until the popup is closed and the Dock is hidden (or, if it never hides, until the pointer leaves it). Until then the Dock is kept from hiding (`CoreDockSetAutoHideEnabled`, a private call; without it the Dock just hides as usual) and a cover with the new folder icon lies over the old one, animated by Core Animation.
+- **Dragged app:** the Dock removes it itself, without a restart, when Nest picks "Remove from Dock" in its menu. The menu shows for a frame or two. Skipped for running apps, which keep their icon anyway.
+- **Stale icons:** the Dock remembers an icon per entry, so a folder whose icon changed gets a new entry.
 - **Opening speed:** starting a folder app takes about 0.1 s, so with permission Nest opens the popup itself on mouse up and ignores the folder app's request that follows.
 - **Permission name:** Accessibility (macOS 26), Device Control and Data Access (27.0 to 27.2), System & App Protection Override (27.3). Without it, merging is off and the popup opens at the Dock where you last clicked.
 - A running app still shows in the Dock even when it is in a folder; macOS adds it.

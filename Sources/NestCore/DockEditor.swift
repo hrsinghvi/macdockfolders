@@ -41,38 +41,79 @@ public struct SystemDockPreferences: DockPreferences {
 
 public enum DockError: Error { case unreadable, wouldEmpty, noBackup }
 
-public struct DockEditor {
+public final class DockEditor {
+    private struct Edit {
+        let removing: [URL]
+        let inserting: [URL]
+        let anchor: URL?
+    }
+
     private let prefs: DockPreferences
     private let backups: URL
+    /// Edits waiting for `release()`. Nil while every edit is applied at once.
+    private var held: [Edit]?
 
     public init(prefs: DockPreferences, backups: URL) {
         self.prefs = prefs
         self.backups = backups
     }
 
-    /// Inserts at `anchor`'s position, or at the end if it is not pinned.
+    /// The Dock's list as it will be once held edits are applied.
+    public var entries: [DockEntry]? {
+        prefs.read().map { (held ?? []).reduce($0) { Self.apply($1, to: $0) } }
+    }
+
+    public var hasHeldEdits: Bool { held?.isEmpty == false }
+
+    /// Collects edits from now on, so the Dock restarts once instead of after each of them.
+    public func hold() { held = held ?? [] }
+
+    /// Applies what was held to the Dock's list as it is now, so changes made in the Dock
+    /// meanwhile survive.
+    public func release() throws {
+        let edits = held ?? []
+        held = nil
+        guard !edits.isEmpty else { return }
+        guard let current = prefs.read() else { throw DockError.unreadable }
+        try replace(current, with: edits.reduce(current) { Self.apply($1, to: $0) })
+    }
+
+    /// Inserts at `anchor`'s position, or at the end if it is not pinned. An app that is removed
+    /// and inserted gets a new entry, which makes the Dock load its icon again.
     /// Does nothing (no write, no restart) if there is nothing to change.
     public func apply(removing: [URL], inserting: [URL], at anchor: URL?) throws {
+        let edit = Edit(removing: removing, inserting: inserting, anchor: anchor)
+        if let held {
+            // The Dock may drop icons by itself before the release.
+            if held.isEmpty, let current = prefs.read() { try backUp(current) }
+            self.held = held + [edit]
+            return
+        }
         guard let current = prefs.read() else { throw DockError.unreadable }
-        var index = anchor.flatMap { anchor in
-            current.firstIndex { Self.path(of: $0) == Self.path(anchor) }
-        }
-        let doomed = Set(removing.map(Self.path))
-        if let i = index {
-            index = i - current[..<i].count { Self.path(of: $0).map(doomed.contains) ?? false }
-        }
-        var entries = current.filter { !(Self.path(of: $0).map(doomed.contains) ?? false) }
-
-        var pinned = Set(entries.compactMap(Self.path(of:)))
-        let new = inserting.filter { pinned.insert(Self.path($0)).inserted }
-        if new.isEmpty && entries.count == current.count { return }
-
-        entries.insert(contentsOf: new.map(Self.entry(for:)), at: index ?? entries.endIndex)
+        let entries = Self.apply(edit, to: current)
+        if (entries as NSArray).isEqual(to: current) { return }
         try replace(current, with: entries)
+    }
+
+    private static func apply(_ edit: Edit, to current: [DockEntry]) -> [DockEntry] {
+        var index = edit.anchor.flatMap { anchor in
+            current.firstIndex { path(of: $0) == path(anchor) }
+        }
+        let doomed = Set(edit.removing.map(path))
+        if let i = index {
+            index = i - current[..<i].count { path(of: $0).map(doomed.contains) ?? false }
+        }
+        var entries = current.filter { !(path(of: $0).map(doomed.contains) ?? false) }
+
+        var pinned = Set(entries.compactMap(path(of:)))
+        let new = edit.inserting.filter { pinned.insert(path($0)).inserted }
+        entries.insert(contentsOf: new.map(entry(for:)), at: index ?? entries.endIndex)
+        return entries
     }
 
     /// Puts back the list as it was before Nest's first change.
     public func restoreOriginal() throws {
+        held = nil
         guard let data = try? Data(contentsOf: original),
             let entries = try? PropertyListSerialization.propertyList(from: data, format: nil)
                 as? [DockEntry]

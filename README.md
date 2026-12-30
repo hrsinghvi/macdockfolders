@@ -32,7 +32,7 @@ You would rather not trust a download? [Build it yourself](#build-from-source), 
 ## Good to know
 
 - An app that is running still shows in the Dock, even when it is in a folder. macOS decides that.
-- Changing a folder restarts the Dock, so it blinks for a moment.
+- Changing a folder restarts the Dock. Nest waits until you are done and the Dock is hidden. If your Dock never hides, it blinks once when you move away from it.
 
 ## Uninstall
 
