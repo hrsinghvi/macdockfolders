@@ -127,10 +127,11 @@ final class Coordinator {
         return dockURLs.contains { $0.path == path }
     }
 
-    /// Pins the folder again after it was dragged off the Dock.
-    func addToDock(_ id: UUID) throws {
+    /// Pins the folder in the place of `icon`, or at the end. Moves it if it is in the Dock already.
+    func addToDock(_ id: UUID, at icon: URL? = nil) throws {
         guard let folder = folder(id) else { return }
-        try dock.apply(removing: [], inserting: [stubs.build(folder)], at: nil)
+        let app = try stubs.build(folder)
+        try dock.apply(removing: [app], inserting: [app], at: icon)
     }
 
     /// Puts back the Dock from before Nest, then deletes every folder.

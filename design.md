@@ -53,7 +53,7 @@ Failure even if it "works": popup feels unlike Apple's; a user loses their Dock 
 
 ## App surfaces
 - **Settings window:** menu bar icon on/off, launch at login, version, check for updates, list of folders, "Restore my Dock", customization.
-- **Menu bar item (toggleable):** folders list, new folder, settings, quit.
+- **Menu bar item (toggleable):** folders list (click to open, drag to the Dock to pin or move), new folder, settings, quit.
 - With the menu bar icon off, opening Nest.app again shows Settings.
 - Customization candidates (later): tint, grid size, popup size, animation speed.
 

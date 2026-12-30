@@ -9,6 +9,7 @@ Big Dock icons and lots of apps make for a very long Dock. Nest lets you drop on
 - **Drag to merge.** Hold an app over another until a glass folder forms, then let go. Works from the Dock and from Finder. Hold Option to merge at once.
 - **A popup that belongs there.** Liquid Glass, centered on the folder, and it follows the icon as the Dock magnifies.
 - **Edit like on iPhone.** Click and hold to make the apps wiggle, then rearrange them, drag them out or remove them. Click the name to rename the folder.
+- **Back in one drag.** Took a folder off the Dock? Drag it back from the menu bar icon.
 - **Works anywhere.** Dock at the bottom, left or right, hidden or not. Safari web apps can go in folders too.
 - **Private.** No account and no tracking. The only thing Nest asks the internet is whether there is a new version, when you click Check for Updates.
 

@@ -10,6 +10,7 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     /// The icon on the screen where the menu was opened; every screen has its own copy.
     private var anchor = CGRect.zero
+    private var drag: MenuDrag?
 
     init(
         coordinator: Coordinator, onOpenFolder: @escaping (UUID, CGRect) -> Void,
@@ -24,6 +25,21 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
+        drag = MenuDrag(
+            menu: menu,
+            file: { [weak coordinator] entry in
+                guard let coordinator, let id = entry.representedObject as? UUID,
+                    let folder = coordinator.folder(id)
+                else { return nil }
+                let app = coordinator.appURL(folder)
+                return FileManager.default.fileExists(atPath: app.path) ? app : nil
+            },
+            onDrop: { [weak coordinator] file, icon in
+                guard let coordinator, let folder = coordinator.folder(at: file) else { return }
+                do { try coordinator.addToDock(folder.id, at: icon) } catch {
+                    NSApp.presentError(error)
+                }
+            })
         UserDefaults.standard.register(defaults: ["showMenuBarIcon": true])
         NotificationCenter.default.addObserver(
             self, selector: #selector(updateVisibility),
@@ -43,6 +59,7 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
             let icon = NSWorkspace.shared.icon(forFile: coordinator.appURL(folder).path)
             icon.size = NSSize(width: 20, height: 20)
             entry.image = icon
+            entry.toolTip = "Click to open, or drag to the Dock"
         }
         if !coordinator.folders.isEmpty { menu.addItem(.separator()) }
         add("New Folder…", #selector(newFolder), to: menu)
@@ -51,7 +68,10 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
         add("Quit Nest", #selector(quit), key: "q", to: menu)
     }
 
+    func menuDidClose(_: NSMenu) { drag?.menuClosed() }
+
     func menuWillOpen(_: NSMenu) {
+        drag?.menuOpened()
         let mouse = NSEvent.mouseLocation
         let own = item.button?.window?.frame ?? .zero
         if own.insetBy(dx: -1, dy: -1).contains(mouse) {

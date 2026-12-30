@@ -161,3 +161,12 @@ private func app(_ name: String) -> URL { URL(filePath: "/System/Applications/\(
     #expect(box.nest.folders.map(\.name) == ["Work 2"])
     #expect(box.dock.names == ["Mail", "Work 2", "Calendar"])
 }
+
+@MainActor @Test func folderCanBePlacedInTheDock() throws {
+    let box = try Sandbox()
+    let id = try box.nest.makeFolder(target: app("Mail"), dragged: app("Notes")).id
+    try box.nest.addToDock(id, at: app("Music"))
+    #expect(box.dock.names == ["Calendar", "Folder", "Music"])
+    try box.nest.addToDock(id)
+    #expect(box.dock.names == ["Calendar", "Music", "Folder"])
+}
