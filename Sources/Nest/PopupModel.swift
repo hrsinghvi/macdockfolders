@@ -37,7 +37,7 @@ final class PopupModel {
     let edge: DockEdge
     let actions: Actions
     private let load: () -> Folder?
-    private let anchor: CGRect
+    private(set) var anchor: CGRect
     private let screen: CGRect
     private let visible: CGRect
 
@@ -69,6 +69,14 @@ final class PopupModel {
         self.visible = visible
         self.edge = edge
         self.actions = actions
+    }
+
+    /// Keeps the popup on its icon while the Dock magnifies, slides or reorders. Holds still while
+    /// the pointer is busy inside it.
+    func follow(icon: CGRect) {
+        guard drag == nil, pressStart == nil else { return }
+        let next = PopupPlacement.follow(anchor, icon: icon, screen: screen, edge: edge)
+        if next != anchor { anchor = next }
     }
 
     // MARK: Contents
@@ -105,7 +113,11 @@ final class PopupModel {
         let footer: CGFloat = (pages > 1 ? 24 : 10) + (error == nil ? 0 : 36)
         var size = CGSize(
             width: Self.width, height: Self.header + CGFloat(rows) * Self.cell.height + footer)
-        if edge == .bottom { size.height += Self.tail } else { size.width += Self.tail }
+        if edge == .bottom || edge == .top {
+            size.height += Self.tail
+        } else {
+            size.width += Self.tail
+        }
         let origin = PopupPlacement.origin(
             anchor: anchor, popup: size, screen: visible, edge: edge)
         return CGRect(
@@ -122,6 +134,9 @@ final class PopupModel {
             body.origin.x += Self.tail
             body.size.width -= Self.tail
         case .right: body.size.width -= Self.tail
+        case .top:
+            body.origin.y += Self.tail
+            body.size.height -= Self.tail
         }
         return body
     }

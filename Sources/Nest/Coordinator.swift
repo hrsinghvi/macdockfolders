@@ -113,6 +113,26 @@ final class Coordinator {
         try refresh(id, since: before)
     }
 
+    /// Deletes the folder. Its apps stay installed but do not go back to the Dock.
+    func delete(_ id: UUID) throws {
+        guard let folder = folder(id) else { return }
+        defer { folders = store.folders }
+        try dock.apply(removing: [appURL(folder)], inserting: [], at: nil)
+        try stubs.delete(id)
+        try store.delete(id)
+    }
+
+    func isInDock(_ folder: Folder) -> Bool {
+        let path = appURL(folder).standardizedFileURL.path
+        return dockURLs.contains { $0.path == path }
+    }
+
+    /// Pins the folder again after it was dragged off the Dock.
+    func addToDock(_ id: UUID) throws {
+        guard let folder = folder(id) else { return }
+        try dock.apply(removing: [], inserting: [stubs.build(folder)], at: nil)
+    }
+
     /// Puts back the Dock from before Nest, then deletes every folder.
     func restoreDock() throws {
         defer { folders = store.folders }

@@ -3,69 +3,75 @@ import Testing
 
 @testable import NestCore
 
-private let mail = URL(filePath: "/Applications/Mail.app")
-private let maps = URL(filePath: "/Applications/Maps.app")
-private let notes = URL(filePath: "/Applications/Notes.app")
-private let finder = URL(filePath: "/System/Library/CoreServices/Finder.app")
-private let trash = URL(filePath: "/Users/me/.Trash")
+private func app(_ name: String) -> URL { URL(filePath: "/Applications/\(name).app") }
+private func item(_ name: String, at x: CGFloat) -> DockItem {
+    DockItem(url: app(name), frame: CGRect(x: x, y: 0, width: 100, height: 100))
+}
+private let middle = CGPoint(x: 150, y: 50)
 
-/// 100 pt icons side by side, so the central 60% of icon n is x n*100+20...n*100+80, y 20...80.
-private let items = [mail, maps, notes, finder, trash].enumerated().map { index, url in
-    DockItem(url: url, frame: CGRect(x: index * 100, y: 0, width: 100, height: 100))
+/// Moves through `points` 0.1 s apart, with the same icons throughout.
+private func target(
+    _ points: [CGPoint], items: [DockItem], dragged: URL = app("Dragged"), option: Bool = false
+) -> String? {
+    var tracker = DragTracker(dragged: dragged)
+    for (i, point) in points.enumerated() {
+        tracker.update(point: point, time: Double(i) / 10, items: items)
+    }
+    return tracker.target(at: Double(points.count - 1) / 10, optionHeld: option)?
+        .url.deletingPathExtension().lastPathComponent
 }
 
-private func at(_ x: Double, _ time: Double, y: Double = 50, option: Bool = false) -> DragSample {
-    DragSample(point: CGPoint(x: x, y: y), time: time, optionHeld: option)
-}
-
-private func target(_ samples: [DragSample], dragged: URL = mail) -> URL? {
-    DragDecision.mergeTarget(dragged: dragged, items: items, samples: samples)
-}
-
-@Test func dwellMerges() {
-    #expect(target([at(50, 0), at(130, 1), at(150, 1.3), at(160, 1.6)]) == maps)
-}
-
-@Test func dwellWithoutMovementBeforeReleaseCounts() {
-    #expect(target([at(50, 0), at(150, 1), at(150, 1.5)]) == maps)
+@Test func restingOnAnIconMerges() {
+    #expect(target(Array(repeating: middle, count: 7), items: [item("A", at: 100)]) == "A")
 }
 
 @Test func quickPassDoesNotMerge() {
-    #expect(target([at(50, 0), at(130, 1), at(150, 1.2)]) == nil)
+    #expect(target(Array(repeating: middle, count: 3), items: [item("A", at: 100)]) == nil)
 }
 
-@Test func reenteringResetsDwell() {
-    #expect(target([at(150, 0), at(150, 1), at(195, 1.1), at(150, 1.2), at(150, 1.5)]) == nil)
-    #expect(target([at(150, 0), at(195, 1.1), at(150, 1.2), at(150, 1.8)]) == maps)
-}
-
-@Test func dwellOnAnotherIconDoesNotCount() {
-    #expect(target([at(150, 0), at(150, 1), at(250, 1.1), at(250, 1.3)]) == nil)
-}
-
-@Test func edgeReleaseIsReorder() {
-    #expect(target([at(150, 0), at(195, 1)]) == nil)
-    #expect(target([at(105, 0), at(105, 2)]) == nil)
-    #expect(target([at(150, 0, y: 95), at(150, 2, y: 95)]) == nil)
-    #expect(target([at(105, 0), at(105, 2, option: true)]) == nil)
+@Test func restingBesideAnIconIsAReorder() {
+    let edge = CGPoint(x: 108, y: 50)
+    #expect(target(Array(repeating: edge, count: 9), items: [item("A", at: 100)]) == nil)
 }
 
 @Test func optionMergesImmediately() {
-    #expect(target([at(50, 0), at(150, 0.1, option: true)]) == maps)
-    #expect(target([at(50, 0, option: true), at(150, 0.1)]) == nil)
+    #expect(target([middle], items: [item("A", at: 100)], option: true) == "A")
 }
 
-@Test func selfFinderAndTrashIgnored() {
-    #expect(target([at(50, 0), at(50, 2)]) == nil)
-    #expect(target([at(350, 0), at(350, 2)]) == nil)
-    #expect(target([at(450, 0), at(450, 2)]) == nil)
-    for url in [finder, trash, URL(filePath: "/tmp/notes.txt")] {
-        #expect(target([at(150, 0), at(150, 2)], dragged: url) == nil)
+@Test func leavingResetsTheWait() {
+    let away = CGPoint(x: 150, y: 400)
+    let points = Array(repeating: middle, count: 5) + [away] + Array(repeating: middle, count: 4)
+    #expect(target(points, items: [item("A", at: 100)]) == nil)
+}
+
+@Test func selfFinderAndNonAppsAreIgnored() {
+    let rest = Array(repeating: middle, count: 9)
+    #expect(target(rest, items: [item("A", at: 100)], dragged: app("A")) == nil)
+    let frame = CGRect(x: 100, y: 0, width: 100, height: 100)
+    let finder = URL(filePath: "/System/Library/CoreServices/Finder.app")
+    for url in [finder, URL(filePath: "/Users/me/Downloads")] {
+        #expect(target(rest, items: [DockItem(url: url, frame: frame)]) == nil)
     }
 }
 
-@Test func appOutsideTheDockMergesAndEmptyInputDoesNot() {
-    let other = URL(filePath: "/Applications/Other.app")
-    #expect(target([at(150, 0), at(150, 1)], dragged: other) == maps)
-    #expect(target([], dragged: other) == nil)
+/// Recorded on a real magnified Dock: Spotify dragged from the left onto Calendar, which slides
+/// away to the left before the pointer reaches its middle.
+@Test func mergesThoughTheDockSlidesTheIconAside() {
+    var tracker = DragTracker(dragged: app("Spotify"))
+    let recorded: [(time: Double, pointer: CGFloat, calendar: CGFloat, outlook: CGFloat)] = [
+        (0.00, 531, 629, 745), (0.32, 577, 625, 735), (0.39, 590, 622, 733),
+        (0.46, 601, 618, 729), (0.52, 612, 598, 727), (0.59, 620, 564, 725),
+        (0.65, 626, 517, 723), (0.71, 629, 487, 722), (0.80, 629, 478, 721),
+        (1.20, 629, 478, 721), (1.70, 629, 478, 721),
+    ]
+    func at(_ name: String, _ center: CGFloat) -> DockItem {
+        DockItem(url: app(name), frame: CGRect(x: center - 60, y: 8, width: 120, height: 137))
+    }
+    for r in recorded {
+        tracker.update(
+            point: CGPoint(x: r.pointer, y: 74), time: r.time,
+            items: [at("Calendar", r.calendar), at("Outlook", r.outlook)])
+        if r.time < 0.9 { #expect(tracker.target(at: r.time, optionHeld: false) == nil) }
+    }
+    #expect(tracker.target(at: 1.7, optionHeld: false)?.url == app("Calendar"))
 }

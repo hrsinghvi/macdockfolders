@@ -1,7 +1,7 @@
 # Nest: Security and privacy
 
 ## Permissions
-- **Accessibility:** only to find which Dock icon is under the pointer during a drag. It is a powerful permission, so: watch mouse events only, never keyboard; read only the Dock's elements; store nothing about them. Without it, Nest still works using drop-on-folder and the menu bar.
+- **Accessibility** (called Device Control and Data Access in macOS 27.0, System & App Protection Override in 27.3): only to find which Dock icon is under the pointer during a drag. It is a powerful permission, so: watch mouse events only, never keyboard; read only the Dock's elements; store nothing about them. Without it, Nest still works using drop-on-folder and the menu bar.
 - Not sandboxed (it must edit Dock settings and write folder apps).
 
 ## Data

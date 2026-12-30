@@ -51,7 +51,8 @@ public struct DockItem: Hashable, Sendable {
     }
 }
 
-public enum DockEdge: String, Sendable { case bottom, left, right }
+/// The side of the screen a popup points at. `top` is the menu bar; the Dock is never there.
+public enum DockEdge: String, Sendable { case bottom, left, right, top }
 
 /// Written by a folder app to `NestPaths.inbox` when apps are dropped on it.
 public struct AddRequest: Codable, Sendable {

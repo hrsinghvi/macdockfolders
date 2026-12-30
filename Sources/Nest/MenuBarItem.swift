@@ -1,0 +1,99 @@
+import AppKit
+import NestCore
+
+/// Nest's menu bar icon. AppKit rather than `MenuBarExtra`, which won't say where its icon is, and
+/// a folder opened from here hangs from that icon.
+final class MenuBarItem: NSObject, NSMenuDelegate {
+    private let coordinator: Coordinator
+    private let onOpenFolder: (UUID, CGRect) -> Void
+    private let onSettings: () -> Void
+    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    /// The icon on the screen where the menu was opened; every screen has its own copy.
+    private var anchor = CGRect.zero
+
+    init(
+        coordinator: Coordinator, onOpenFolder: @escaping (UUID, CGRect) -> Void,
+        onSettings: @escaping () -> Void
+    ) {
+        self.coordinator = coordinator
+        self.onOpenFolder = onOpenFolder
+        self.onSettings = onSettings
+        super.init()
+        item.button?.image = NSImage(
+            systemSymbolName: "square.grid.2x2", accessibilityDescription: "Nest")
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+        UserDefaults.standard.register(defaults: ["showMenuBarIcon": true])
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(updateVisibility),
+            name: UserDefaults.didChangeNotification, object: nil)
+        updateVisibility()
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        if !DockInspector.isTrusted {
+            add("Turn On Drag to Merge…", #selector(openSettings), to: menu)
+            menu.addItem(.separator())
+        }
+        for folder in coordinator.folders {
+            let entry = add(folder.name, #selector(openFolder), to: menu)
+            entry.representedObject = folder.id
+            let icon = NSWorkspace.shared.icon(forFile: coordinator.appURL(folder).path)
+            icon.size = NSSize(width: 20, height: 20)
+            entry.image = icon
+        }
+        if !coordinator.folders.isEmpty { menu.addItem(.separator()) }
+        add("New Folder…", #selector(newFolder), to: menu)
+        add("Settings…", #selector(openSettings), key: ",", to: menu)
+        menu.addItem(.separator())
+        add("Quit Nest", #selector(quit), key: "q", to: menu)
+    }
+
+    func menuWillOpen(_: NSMenu) {
+        let mouse = NSEvent.mouseLocation
+        let own = item.button?.window?.frame ?? .zero
+        if own.insetBy(dx: -1, dy: -1).contains(mouse) {
+            anchor = own
+        } else if let screen = NSScreen.screens.first(where: {
+            NSMouseInRect(mouse, $0.frame, false)
+        }) {
+            let height = screen.frame.maxY - screen.visibleFrame.maxY
+            anchor = CGRect(
+                x: mouse.x - own.width / 2, y: screen.frame.maxY - height, width: own.width,
+                height: height)
+        }
+    }
+
+    @discardableResult
+    private func add(_ title: String, _ action: Selector, key: String = "", to menu: NSMenu)
+        -> NSMenuItem
+    {
+        let entry = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+        entry.target = self
+        return entry
+    }
+
+    @objc private func updateVisibility() {
+        let show = UserDefaults.standard.bool(forKey: "showMenuBarIcon")
+        if item.isVisible != show { item.isVisible = show }
+    }
+
+    @objc private func openFolder(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID else { return }
+        onOpenFolder(id, anchor)
+    }
+
+    @objc private func newFolder() {
+        // A menu has no room for inline errors, so use an alert.
+        guard let message = NewFolder.run(coordinator) else { return }
+        let alert = NSAlert()
+        alert.messageText = message
+        NSApp.activate()
+        alert.runModal()
+    }
+
+    @objc private func openSettings() { onSettings() }
+    @objc private func quit() { NSApp.terminate(nil) }
+}

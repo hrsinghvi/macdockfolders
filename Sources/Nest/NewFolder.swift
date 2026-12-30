@@ -1,32 +1,5 @@
 import AppKit
 import NestCore
-import SwiftUI
-
-struct MenuBarContent: View {
-    let coordinator: Coordinator
-    let onOpenFolder: (UUID) -> Void
-    let onSettings: () -> Void
-
-    var body: some View {
-        ForEach(coordinator.folders) { folder in
-            Button(folder.name) { onOpenFolder(folder.id) }
-        }
-        if !coordinator.folders.isEmpty { Divider() }
-        Button("New Folder…") {
-            // A menu has no room for inline errors, so use an alert.
-            guard let message = NewFolder.run(coordinator) else { return }
-            let alert = NSAlert()
-            alert.messageText = message
-            NSApp.activate()
-            alert.runModal()
-        }
-        Button("Settings…", action: onSettings)
-            .keyboardShortcut(",")
-        Divider()
-        Button("Quit Nest") { NSApp.terminate(nil) }
-            .keyboardShortcut("q")
-    }
-}
 
 /// "New Folder…", shared by the menu and the settings window.
 enum NewFolder {

@@ -34,7 +34,7 @@ struct PopupView: View {
         let body = model.body
         let shape = PopupShape(
             edge: model.edge,
-            pointer: model.edge == .bottom
+            pointer: model.edge == .bottom || model.edge == .top
                 ? model.anchorPoint.x - frame.minX : model.anchorPoint.y - frame.minY)
         return VStack(spacing: 0) {
             title.frame(height: PopupModel.header)
@@ -312,7 +312,7 @@ nonisolated struct PopupShape: Shape {
     func path(in rect: CGRect) -> Path {
         let tail = PopupModel.tail
         let half: CGFloat = 17
-        let vertical = edge == .bottom
+        let vertical = edge == .bottom || edge == .top
         // Drawn pointing down from (0, 0), then turned toward the Dock.
         var tip = Path()
         tip.move(to: CGPoint(x: -half, y: -1))
@@ -344,6 +344,11 @@ nonisolated struct PopupShape: Shape {
             body.size.width -= tail
             turn = CGAffineTransform(translationX: body.maxX, y: rect.minY + along)
                 .rotated(by: -.pi / 2)
+        case .top:
+            body.origin.y += tail
+            body.size.height -= tail
+            turn = CGAffineTransform(translationX: rect.minX + along, y: body.minY)
+                .rotated(by: .pi)
         }
         return Path(roundedRect: body, cornerRadius: PopupModel.radius, style: .continuous)
             .union(tip.applying(turn))

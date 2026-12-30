@@ -6,7 +6,6 @@ import SwiftUI
 final class PopupController {
     private struct Open {
         let id: UUID
-        let anchor: CGRect
         let model: PopupModel
         let panel: PopupPanel
     }
@@ -16,13 +15,23 @@ final class PopupController {
     private var monitors: [Any] = []
     /// The folder whose own Dock icon was just clicked to close it, and when.
     private var closedByIcon: (id: UUID, at: Date)?
+    private var link: CADisplayLink?
+    private var icon = DockInspector.Tracker()
+    /// Where the last click was. A folder app takes a moment to start, and by the time it asks for
+    /// its popup the pointer may be anywhere.
+    private var lastClick = NSEvent.mouseLocation
 
     init(coordinator: Coordinator) {
         self.coordinator = coordinator
+        // Watching clicks, unlike reading the Dock, needs no permission.
+        NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
+            self?.lastClick = NSEvent.mouseLocation
+        }
     }
 
-    /// Opens the folder, or closes it when it is already open.
-    func show(_ id: UUID, naming: Bool) {
+    /// Opens the folder, or closes it when it is already open. Points at the folder's Dock icon,
+    /// or hangs from `menuBarItem` when opened there.
+    func show(_ id: UUID, naming: Bool, menuBarItem: CGRect? = nil) {
         if open?.id == id { return dismiss() }
         // A click on the open folder's icon closes the popup on mouse down, before the folder app
         // asks to show it. That request means "close", so it must not open the popup again.
@@ -32,12 +41,22 @@ final class PopupController {
         close()
         guard let folder = coordinator.folder(id) else { return }
 
-        let anchor = anchor(for: folder)
-        guard let screen = Self.screen(nearest: anchor) else { return }
+        let edge = menuBarItem == nil ? DockInspector.edge : .top
+        icon = DockInspector.Tracker()
+        let live = menuBarItem == nil ? icon.frame(of: app(folder)) : menuBarItem
+        guard let screen = Self.screen(nearest: live ?? CGRect(origin: lastClick, size: .zero))
+        else { return }
+        let anchor =
+            menuBarItem
+            ?? live.map {
+                PopupPlacement.follow(nil, icon: $0, screen: screen.frame, edge: edge)
+            }
+            ?? PopupPlacement.guess(
+                at: lastClick, tile: DockInspector.tileSize, screen: screen.frame, edge: edge)
         let model = PopupModel(
             load: { [coordinator] in coordinator.folder(id) },
             anchor: anchor, screen: screen.frame, visible: screen.visibleFrame,
-            edge: DockInspector.edge,
+            edge: edge,
             actions: .init(
                 launch: {
                     NSWorkspace.shared.openApplication(at: $0, configuration: .init())
@@ -49,9 +68,13 @@ final class PopupController {
 
         let panel = PopupPanel(model: model, screen: screen)
         panel.title = folder.name
-        open = Open(id: id, anchor: anchor, model: model, panel: panel)
+        open = Open(id: id, model: model, panel: panel)
         panel.makeKeyAndOrderFront(nil)
         watchClicks()
+        if menuBarItem == nil {
+            link = panel.displayLink(target: self, selector: #selector(followIcon))
+            link?.add(to: .main, forMode: .common)
+        }
         // One turn later, so the hidden state is on screen for the spring to start from.
         DispatchQueue.main.async {
             model.shown = true
@@ -62,6 +85,8 @@ final class PopupController {
     func close() {
         guard let open else { return }
         self.open = nil
+        link?.invalidate()
+        link = nil
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
         open.model.finishDrop()
@@ -96,20 +121,22 @@ final class PopupController {
 
     private func clickedOutside(_ event: NSEvent) {
         guard let open else { return }
-        if event.type == .leftMouseDown, open.anchor.contains(NSEvent.mouseLocation) {
+        if event.type == .leftMouseDown, open.model.edge != .top,
+            open.model.anchor.contains(NSEvent.mouseLocation)
+        {
             closedByIcon = (open.id, .now)
         }
         dismiss()
     }
 
-    /// The folder's Dock icon, or the pointer when Accessibility is off or the icon is not found.
-    private func anchor(for folder: Folder) -> CGRect {
-        let app = NestPaths.folderApps.appending(path: "\(folder.name).app").standardizedFileURL
-        if let item = DockInspector.items().first(where: { $0.url.path == app.path }) {
-            return item.frame
-        }
-        return CGRect(origin: NSEvent.mouseLocation, size: .zero).insetBy(dx: -24, dy: -24)
+    @objc private func followIcon() {
+        guard let open, let folder = coordinator.folder(open.id),
+            let frame = icon.frame(of: app(folder))
+        else { return }
+        open.model.follow(icon: frame)
     }
+
+    private func app(_ folder: Folder) -> URL { coordinator.appURL(folder).standardizedFileURL }
 
     /// Nearest rather than containing: an auto-hidden Dock's icons are off screen.
     private static func screen(nearest anchor: CGRect) -> NSScreen? {

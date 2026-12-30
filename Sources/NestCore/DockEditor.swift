@@ -28,10 +28,12 @@ public struct SystemDockPreferences: DockPreferences {
         }
     }
 
+    /// Killed, not asked to quit: a quitting Dock first saves the list it has in memory, which
+    /// would throw away a change made within a few seconds of the previous one.
     public func restart() {
         let killall = Process()
         killall.executableURL = URL(filePath: "/usr/bin/killall")
-        killall.arguments = ["Dock"]
+        killall.arguments = ["-KILL", "Dock"]
         guard (try? killall.run()) != nil else { return }
         killall.waitUntilExit()
     }
@@ -97,7 +99,9 @@ public struct DockEditor {
             "file-label": url.deletingPathExtension().lastPathComponent,
             "file-type": 41,
         ]
-        tile["bundle-identifier"] = Bundle(url: url)?.bundleIdentifier
+        // Read from disk: `Bundle` remembers a path, and a new folder can reuse an old one's name.
+        let info = NSDictionary(contentsOf: url.appending(path: "Contents/Info.plist"))
+        tile["bundle-identifier"] = info?["CFBundleIdentifier"] as? String
         return [
             "GUID": Int.random(in: 1...Int(UInt32.max)),
             "tile-type": "file-tile",

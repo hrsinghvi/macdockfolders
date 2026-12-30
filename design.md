@@ -63,20 +63,19 @@ Failure even if it "works": popup feels unlike Apple's; a user loses their Dock 
 | `FolderStore` | Folders and their apps, JSON in Application Support. Source of truth. |
 | `StubBuilder` | Writes `~/Applications/Nest/<Name>.app`: tiny launcher, ad-hoc signed, with a see-through custom icon (macOS puts its own tile behind translucent bundle icons). Click sends `nest://open?folder=<id>` to Nest. |
 | `DockEditor` | Reads and writes `com.apple.dock` `persistent-apps`, backs it up, restarts the Dock. |
-| `DragWatcher` | Global mouse monitor + Accessibility hit test on Dock items; reports "X dropped on Y". |
+| `DragWatcher`, `DragTracker`, `MergeHint` | Follow a drag over live Dock icons, decide merge or reorder, preview the folder. |
 | `PopupController` | Non-activating panel positioned at the folder, hosting SwiftUI. |
-| `SettingsUI` | Window and menu bar item. |
+| `SettingsView`, `MenuBarItem` | Settings window and menu bar item. |
 
 Folder apps declare they accept application bundles, so Finder drops onto a folder arrive as an open-file event. This is the fallback path if `DragWatcher` proves unreliable.
 
-## Risk: test before building
-Throwaway spike, in order:
-1. Can we tell which Dock icon another was dropped on? The Dock shifts icons aside during a drag, so record positions at drag start.
-2. Merge versus reorder: try requiring a short hover (~0.5 s) over the target; fallback is holding Option.
-3. Does dropping a Finder app onto a generated folder app deliver the event?
-4. How bad is the Dock restart blink?
-
-If 1 or 2 fails: create folders by dropping onto a "New Folder" tile or from the menu bar, or revisit approach B.
+## What we learned from the real Dock
+Recorded on macOS 27.0.1 with magnification and auto-hide on.
+- **Merge rule:** the Dock slides an icon aside as soon as the pointer enters it, and magnification moves the others. So each icon's frame is remembered from the moment the pointer enters it. Resting 0.5 s within the middle 60% of that frame merges; Option merges at once; anything else is a reorder. A folder preview appears when letting go would merge.
+- **Dock restarts:** a Dock that is asked to quit saves its old list over ours if the last change was under about 2 seconds ago, which made folders vanish. It is killed instead (`killall -KILL`).
+- **Popup position:** follows the icon's middle along the Dock every frame and never moves toward it, so magnification and auto-hide don't make it bob. From the menu bar it hangs from Nest's icon.
+- **Permission name:** Accessibility (macOS 26), Device Control and Data Access (27.0 to 27.2), System & App Protection Override (27.3). Without it, merging is off and the popup opens at the Dock where you last clicked.
+- A running app still shows in the Dock even when it is in a folder; macOS adds it.
 
 ## Updates and release
 Check the GitHub Releases API and open the download page (no auto-updater). Ship a zip on GitHub Releases, signed with one stable self-signed certificate so the Accessibility permission survives updates. License: MIT (builder's call).

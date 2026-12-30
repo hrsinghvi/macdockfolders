@@ -10,15 +10,49 @@ enum DockInspector {
         return (raw as? String).flatMap(DockEdge.init) ?? .bottom
     }
 
+    static var tileSize: CGFloat {
+        let raw = CFPreferencesCopyAppValue("tilesize" as CFString, "com.apple.dock" as CFString)
+        return raw as? CGFloat ?? 64
+    }
+
+    /// macOS keeps renaming the switch that lets an app read the Dock.
+    static var permissionName: String {
+        if #available(macOS 27.3, *) { return "System & App Protection Override" }
+        if #available(macOS 27, *) { return "Device Control and Data Access" }
+        return "Accessibility"
+    }
+
+    /// Finds one icon again and again without searching the whole Dock each time.
+    final class Tracker {
+        private var element: AXUIElement?
+        private var lastSearch = Date.distantPast
+
+        /// Nil without permission, or while the Dock restarts.
+        func frame(of app: URL) -> CGRect? {
+            if let element, let item = DockInspector.item(element), item.url.path == app.path {
+                return item.frame
+            }
+            element = nil
+            guard lastSearch.timeIntervalSinceNow < -0.1 else { return nil }
+            lastSearch = .now
+            element = DockInspector.elements().first {
+                DockInspector.item($0)?.url.path == app.path
+            }
+            return element.flatMap(DockInspector.item)?.frame
+        }
+    }
+
     /// App icons in the Dock. Empty without Accessibility permission.
-    static func items() -> [DockItem] {
+    static func items() -> [DockItem] { elements().compactMap(item) }
+
+    private static func elements() -> [AXUIElement] {
         guard isTrusted,
             let dock = NSRunningApplication.runningApplications(
                 withBundleIdentifier: "com.apple.dock"
             ).first
         else { return [] }
         let lists = children(AXUIElementCreateApplication(dock.processIdentifier))
-        return lists.flatMap(children).compactMap(item)
+        return lists.flatMap(children)
     }
 
     private static func item(_ element: AXUIElement) -> DockItem? {

@@ -1,40 +1,45 @@
 import Foundation
 
-/// One pointer position during a drag. `point` is in Cocoa global coordinates.
-public struct DragSample: Sendable {
-    public let point: CGPoint
-    public let time: TimeInterval
-    public let optionHeld: Bool
-
-    public init(point: CGPoint, time: TimeInterval, optionHeld: Bool) {
-        self.point = point
-        self.time = time
-        self.optionHeld = optionHeld
-    }
-}
-
 /// Tells "drop this app on that one" apart from an ordinary Dock reorder.
-public enum DragDecision {
-    /// Tuning knobs: change these if the hands-on test shows false or missed merges.
+///
+/// The Dock slides an icon aside as soon as the pointer is over it, and magnification moves the
+/// rest, so where an icon was at the start of the drag says little. This remembers each icon's
+/// frame from the moment the pointer enters it, and measures how long the pointer rests there.
+public struct DragTracker {
+    /// Resting this close to an icon's middle means "on it"; nearer its edge means "beside it".
     public static let centralFraction = 0.6
     public static let minimumDwell: TimeInterval = 0.5
 
     private static let finderPath = "/System/Library/CoreServices/Finder.app"
 
-    /// The app `dragged` was dropped on, or nil for a reorder.
-    /// `items` are the frames from before the Dock slid icons aside; the last sample is the release.
-    public static func mergeTarget(
-        dragged: URL, items: [DockItem], samples: [DragSample]
-    ) -> URL? {
-        guard let release = samples.last, canMerge(dragged),
-            let target = items.first(where: { center(of: $0).contains(release.point) }),
-            canMerge(target.url), !isSame(target.url, dragged)
+    private let dragged: URL
+    /// The icon last entered, where it was then, and since when the pointer rests on its middle.
+    private var hover: (item: DockItem, since: TimeInterval?)?
+
+    public init(dragged: URL) { self.dragged = dragged }
+
+    /// Call often during the drag, also while the pointer is still. `items` are live.
+    public mutating func update(point: CGPoint, time: TimeInterval, items: [DockItem]) {
+        let under = items.first { $0.frame.contains(point) }
+        if let old = hover {
+            let left = !old.item.frame.contains(point)
+            let enteredOther = under.map { $0.url != old.item.url } ?? false
+            if left || enteredOther { hover = nil }
+        }
+        if hover == nil, let under, Self.canMerge(under.url), canMerge(with: under.url) {
+            hover = (under, nil)
+        }
+        guard let hover else { return }
+        let centered = Self.center(of: hover.item).contains(point)
+        self.hover?.since = centered ? hover.since ?? time : nil
+    }
+
+    /// The icon to merge with if the drag ended now, or nil for a reorder.
+    public func target(at time: TimeInterval, optionHeld: Bool) -> DockItem? {
+        guard Self.canMerge(dragged), let hover, let since = hover.since,
+            optionHeld || time - since >= Self.minimumDwell
         else { return nil }
-        if release.optionHeld { return target.url }
-        // Holding still sends no events, so dwell runs from entering the target to the release.
-        let area = center(of: target)
-        let entered = samples.reversed().prefix { area.contains($0.point) }.last ?? release
-        return release.time - entered.time >= minimumDwell ? target.url : nil
+        return hover.item
     }
 
     private static func center(of item: DockItem) -> CGRect {
@@ -47,7 +52,7 @@ public enum DragDecision {
         url.isFileURL && url.pathExtension == "app" && url.standardizedFileURL.path != finderPath
     }
 
-    private static func isSame(_ a: URL, _ b: URL) -> Bool {
-        a.resolvingSymlinksInPath().path == b.resolvingSymlinksInPath().path
+    private func canMerge(with url: URL) -> Bool {
+        url.resolvingSymlinksInPath().path != dragged.resolvingSymlinksInPath().path
     }
 }

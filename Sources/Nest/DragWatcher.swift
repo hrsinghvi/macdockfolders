@@ -1,31 +1,33 @@
 import AppKit
 import NestCore
 
-/// Notices when an app is dropped on a Dock icon. Mouse events only; keeps nothing after a drag.
+/// Notices when an app is dropped on a Dock icon. Mouse only; keeps nothing after a drag.
 final class DragWatcher {
-    /// Lets the Dock save its own reorder before the drop is reported.
+    /// Lets the Dock finish its own drop before the merge is reported.
     private static let settleDelay: Duration = .seconds(0.5)
-    /// Taller than the largest magnified icon, so clicks elsewhere never read the Dock.
-    private static let dockReach: CGFloat = 160
+    /// Taller than the largest magnified icon, so drags elsewhere never read the Dock.
+    private static let dockReach: CGFloat = 200
 
     private let onDrop: (_ dragged: URL, _ target: URL) -> Void
     private let pasteboard = NSPasteboard(name: .drag)
+    private let hint = MergeHint()
     private var monitor: Any?
 
-    // The current drag. `items` stays as first read, before the Dock slides icons aside.
+    // The current drag.
     private var pasteboardCount = 0
     private var dragged: URL?
-    private var items: [DockItem] = []
-    private var samples: [DragSample] = []
+    private var tracker: DragTracker?
+    private var poll: Timer?
+    /// The Dock takes a dragged icon out of its list. Seeing it back means Esc cancelled the drag.
+    private var leftDock = false
 
     init(onDrop: @escaping (_ dragged: URL, _ target: URL) -> Void) {
         self.onDrop = onDrop
     }
 
-    /// Does nothing without Accessibility permission.
+    /// Does nothing without permission to read the Dock.
     func start() {
         guard monitor == nil, DockInspector.isTrusted else { return }
-        pasteboardCount = pasteboard.changeCount
         monitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
         ) { [weak self] event in
@@ -39,52 +41,71 @@ final class DragWatcher {
         reset()
     }
 
-    /// Shows the system prompt that leads to the Accessibility settings.
+    /// Shows the system prompt that leads to the right page in System Settings.
     static func requestPermission() {
         // Literal value of kAXTrustedCheckOptionPrompt, a global var Swift 6 rejects.
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
     }
 
     private func handle(_ event: NSEvent) {
-        // Global events have no window, so this is already a screen position.
-        let point = event.locationInWindow
         switch event.type {
         case .leftMouseDown:
             reset()
             pasteboardCount = pasteboard.changeCount
-            if isNearDock(point), isDockVisible {
-                items = DockInspector.items()
-                dragged = items.first { $0.frame.contains(point) }?.url
+            let point = NSEvent.mouseLocation
+            if isNearDock(point) {
+                dragged = DockInspector.items().first { $0.frame.contains(point) }?.url
             }
-            record(event, at: point)
         case .leftMouseDragged:
-            follow()
-            record(event, at: point)
+            guard poll == nil else { return }
+            // A pointer at rest sends no events, so ask for its position instead.
+            let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.follow() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            poll = timer
         case .leftMouseUp:
-            follow()
-            record(event, at: point)
-            finish()
+            finish(optionHeld: event.modifierFlags.contains(.option))
         default:
             break
         }
     }
 
-    /// Picks up an app dragged from outside the Dock, and the Dock's frames for it.
     private func follow() {
         if dragged == nil, pasteboard.changeCount != pasteboardCount {
-            // An empty pasteboard is still being filled: look again on the next event.
+            // An empty pasteboard is still being filled: look again next time.
             guard pasteboard.types?.isEmpty == false else { return }
             pasteboardCount = pasteboard.changeCount
             dragged = draggedApp()
         }
-        // An auto-hidden Dock has no usable frames until it has slid fully into view.
-        if dragged != nil, items.isEmpty, isDockVisible {
-            let found = DockInspector.items()
-            if found.allSatisfy({ item in
-                NSScreen.screens.contains { $0.frame.contains(item.frame) }
-            }) {
-                items = found
-            }
+        guard let dragged else { return }
+        let point = NSEvent.mouseLocation
+        let now = ProcessInfo.processInfo.systemUptime
+        var items: [DockItem] = []
+        if isNearDock(point) {
+            items = DockInspector.items()
+            let listed = items.contains { $0.url == dragged }
+            if leftDock && listed { return reset() }
+            if !listed && !items.isEmpty { leftDock = true }
+        }
+        var tracker = tracker ?? DragTracker(dragged: dragged)
+        tracker.update(point: point, time: now, items: items)
+        self.tracker = tracker
+        hint.show(tracker.target(at: now, optionHeld: optionHeld), with: dragged)
+    }
+
+    private var optionHeld: Bool { NSEvent.modifierFlags.contains(.option) }
+
+    private func finish(optionHeld: Bool) {
+        defer { reset() }
+        guard poll != nil, let dragged,
+            let target = tracker?.target(
+                at: ProcessInfo.processInfo.systemUptime, optionHeld: optionHeld)
+        else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.settleDelay)
+            guard let self, monitor != nil else { return }
+            onDrop(dragged, target.url)
         }
     }
 
@@ -97,49 +118,22 @@ final class DragWatcher {
         return AppRef(url: urls[0]) == nil ? nil : urls[0].standardizedFileURL
     }
 
-    private func record(_ event: NSEvent, at point: CGPoint) {
-        guard dragged != nil else { return }
-        samples.append(
-            DragSample(
-                point: point, time: event.timestamp,
-                optionHeld: event.modifierFlags.contains(.option)))
-    }
-
-    private func finish() {
-        defer { reset() }
-        guard let dragged,
-            let target = DragDecision.mergeTarget(dragged: dragged, items: items, samples: samples)
-        else { return }
-        Task { [weak self] in
-            try? await Task.sleep(for: Self.settleDelay)
-            guard let self, monitor != nil else { return }
-            onDrop(dragged, target)
-        }
-    }
-
     private func reset() {
+        poll?.invalidate()
+        poll = nil
         dragged = nil
-        items = []
-        samples = []
+        tracker = nil
+        leftDock = false
+        hint.hide()
     }
 
     private func isNearDock(_ point: CGPoint) -> Bool {
         guard let screen = NSScreen.screens.first(where: { NSMouseInRect(point, $0.frame, false) })
         else { return false }
         return switch DockInspector.edge {
-        case .bottom: point.y - screen.frame.minY < Self.dockReach
         case .left: point.x - screen.frame.minX < Self.dockReach
         case .right: screen.frame.maxX - point.x < Self.dockReach
+        default: point.y - screen.frame.minY < Self.dockReach
         }
-    }
-
-    /// False while the Dock is auto-hidden, when a click where its icons would be is not on them.
-    private var isDockVisible: Bool {
-        let dock = NSRunningApplication.runningApplications(
-            withBundleIdentifier: "com.apple.dock"
-        ).first?.processIdentifier
-        let windows =
-            CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
-        return windows?.contains { $0[kCGWindowOwnerPID as String] as? pid_t == dock } ?? false
     }
 }

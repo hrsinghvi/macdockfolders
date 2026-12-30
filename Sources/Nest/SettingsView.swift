@@ -23,6 +23,24 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            if !trusted {
+                Section {
+                    LabeledContent {
+                        Button("Turn On…", action: onRequestAccess)
+                            .buttonStyle(.borderedProminent)
+                    } label: {
+                        Label(
+                            "Drag to merge is off", systemImage: "exclamationmark.triangle.fill")
+                        Text(
+                            """
+                            Nest needs to see where your Dock icons are. In System Settings, \
+                            open Privacy & Security > \(DockInspector.permissionName) \
+                            and turn on Nest.
+                            """)
+                    }
+                }
+            }
+
             Section {
                 Toggle("Show icon in menu bar", isOn: $showMenuBarIcon)
                 Toggle("Open Nest at login", isOn: openAtLogin)
@@ -51,18 +69,11 @@ struct SettingsView: View {
                 Text("Folders")
             } footer: {
                 if !coordinator.folders.isEmpty {
-                    Text("Click a folder's name to rename it.")
-                }
-            }
-
-            Section("Accessibility") {
-                LabeledContent {
-                    if !trusted {
-                        Button("Allow Access…", action: onRequestAccess)
-                    }
-                } label: {
-                    Text(trusted ? "Access allowed" : "Access not allowed")
-                    Text("Nest uses this to see when you drop one app on another.")
+                    Text(
+                        """
+                        Click a folder's name to rename it. To make a folder in the Dock, drag \
+                        one app onto another and hold until the folder appears.
+                        """)
                 }
             }
 
@@ -109,6 +120,13 @@ struct SettingsView: View {
             NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
         ) { _ in refresh() }
         .onAppear(perform: refresh)
+        .task {
+            // macOS doesn't announce when the permission is granted.
+            while !Task.isCancelled {
+                trusted = DockInspector.isTrusted
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
     }
 
     private var openAtLogin: Binding<Bool> {
@@ -176,11 +194,25 @@ private struct FolderRow: View {
     @Binding var error: String?
 
     @State private var name = ""
+    @State private var confirmingDelete = false
     @FocusState private var editing: Bool
 
     var body: some View {
         LabeledContent {
-            Text(folder.apps.count == 1 ? "1 app" : "\(folder.apps.count) apps")
+            HStack(spacing: 12) {
+                Text(folder.apps.count == 1 ? "1 app" : "\(folder.apps.count) apps")
+                if !coordinator.isInDock(folder) {
+                    Button("Add to Dock") {
+                        attempt("Couldn't add the folder.") {
+                            try coordinator.addToDock(folder.id)
+                        }
+                    }
+                }
+                Button("Delete Folder", systemImage: "trash") { confirmingDelete = true }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("Delete Folder")
+            }
         } label: {
             TextField("Folder name", text: $name)
                 .labelsHidden()
@@ -189,6 +221,14 @@ private struct FolderRow: View {
                 .focused($editing)
                 .onSubmit(rename)
         }
+        .confirmationDialog("Delete “\(folder.name)”?", isPresented: $confirmingDelete) {
+            Button("Delete Folder", role: .destructive) {
+                attempt("Couldn't delete the folder.") { try coordinator.delete(folder.id) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Its apps stay on your Mac, but they won't go back to the Dock.")
+        }
         .onAppear { name = folder.name }
         .onChange(of: folder.name) { name = folder.name }
         .onChange(of: editing) { if !editing { rename() } }
@@ -196,14 +236,18 @@ private struct FolderRow: View {
 
     private func rename() {
         guard name != folder.name else { return }
-        do {
-            try coordinator.rename(folder.id, to: name)
-            error = nil
-        } catch {
-            self.error = failureMessage("Couldn't rename the folder.", error)
-        }
+        attempt("Couldn't rename the folder.") { try coordinator.rename(folder.id, to: name) }
         // The saved name can differ from what was typed.
         name = coordinator.folder(folder.id)?.name ?? folder.name
+    }
+
+    private func attempt(_ failure: String, _ change: () throws -> Void) {
+        do {
+            try change()
+            error = nil
+        } catch {
+            self.error = failureMessage(failure, error)
+        }
     }
 }
 

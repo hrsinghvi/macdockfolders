@@ -4,17 +4,16 @@ import SwiftUI
 @main
 struct NestApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
-    @AppStorage("showMenuBarIcon") private var showMenuBarIcon = true
 
+    // Nest draws its own windows; this scene only provides the standard menus, so that copy and
+    // paste work in text fields.
     var body: some Scene {
-        MenuBarExtra("Nest", systemImage: "square.grid.2x2", isInserted: $showMenuBarIcon) {
-            if let coordinator = delegate.coordinator {
-                MenuBarContent(
-                    coordinator: coordinator,
-                    onOpenFolder: { delegate.popup?.show($0, naming: false) },
-                    onSettings: delegate.showSettings)
+        Settings { EmptyView() }
+            .commands {
+                CommandGroup(replacing: .appSettings) {
+                    Button("Settings…", action: delegate.showSettings).keyboardShortcut(",")
+                }
             }
-        }
     }
 }
 
@@ -22,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var coordinator: Coordinator?
     private(set) var popup: PopupController?
     private var watcher: DragWatcher?
+    private var menuBarItem: MenuBarItem?
     private var settings: NSWindow?
 
     override init() {
@@ -46,19 +46,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        menuBarItem = MenuBarItem(
+            coordinator: coordinator,
+            onOpenFolder: { [weak self] in self?.popup?.show($0, naming: false, menuBarItem: $1) },
+            onSettings: { [weak self] in self?.showSettings() })
         let watcher = DragWatcher { [weak self] in self?.dropped($0, on: $1) }
-        watcher.start()
         self.watcher = watcher
+        Task {
+            // macOS doesn't announce when the permission is granted.
+            while !DockInspector.isTrusted { try? await Task.sleep(for: .seconds(1)) }
+            watcher.start()
+        }
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(drainInbox), name: .init(NestPaths.inboxNotification),
             object: nil)
         drainInbox()
-        if coordinator.folders.isEmpty { showSettings() }
-    }
-
-    func applicationDidBecomeActive(_: Notification) {
-        // Picks up Accessibility permission granted while Nest was running.
-        watcher?.start()
+        if coordinator.folders.isEmpty || !DockInspector.isTrusted { showSettings() }
     }
 
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {

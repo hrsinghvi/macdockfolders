@@ -118,6 +118,28 @@ private func app(_ name: String) -> URL { URL(filePath: "/System/Applications/\(
     #expect(try FileManager.default.contentsOfDirectory(atPath: inbox.path).isEmpty)
 }
 
+@MainActor @Test func foldersCanBeDeletedAndPinnedAgain() throws {
+    let box = try Sandbox()
+    let folder = try box.nest.makeFolder(target: app("Mail"), dragged: app("Notes"))
+    #expect(box.nest.isInDock(folder))
+    box.dock.entries?.removeFirst()
+    #expect(!box.nest.isInDock(folder))
+    try box.nest.addToDock(folder.id)
+    #expect(box.nest.isInDock(folder))
+    try box.nest.delete(folder.id)
+    #expect(box.dock.names == ["Calendar", "Music"])
+    #expect(box.nest.folders.isEmpty && box.folderApps.isEmpty)
+}
+
+@MainActor @Test func reusedFolderNameGetsItsOwnBundleID() throws {
+    let box = try Sandbox()
+    let first = try box.nest.makeFolder(target: app("Mail"), dragged: app("Notes"))
+    try box.nest.delete(first.id)
+    let second = try box.nest.makeFolder(target: app("Calendar"), dragged: app("Music"))
+    let tile = box.dock.entries?.first?["tile-data"] as? [String: Any]
+    #expect(tile?["bundle-identifier"] as? String == "dev.nest.folder.\(second.id)")
+}
+
 @MainActor @Test func restorePutsBackTheOriginalDock() throws {
     let box = try Sandbox()
     try box.nest.makeFolder(target: app("Mail"), dragged: app("Notes"))
