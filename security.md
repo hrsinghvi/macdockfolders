@@ -1,0 +1,24 @@
+# Nest: Security and privacy
+
+## Permissions
+- **Accessibility:** only to find which Dock icon is under the pointer during a drag. It is a powerful permission, so: watch mouse events only, never keyboard; read only the Dock's elements; store nothing about them. Without it, Nest still works using drop-on-folder and the menu bar.
+- Not sandboxed (it must edit Dock settings and write folder apps).
+
+## Data
+Folder list stored locally in `~/Library/Application Support/Nest`. No accounts, analytics or telemetry. The only network call is the update check to GitHub.
+
+## Protecting the Dock
+- Back up the Dock settings before the first change and keep that original; also back up before each later change.
+- "Restore my Dock" in Settings.
+- Never write an empty or unparsable app list.
+
+## Inputs
+- `nest://` links can be sent by any app or web page: accept only `open` with an existing folder id. No paths, no commands.
+- Accept only `.app` bundles as dropped items.
+- Sanitize folder names before using them as file names.
+
+## Release
+Unnotarized. Publish a SHA-256 for each zip. Users can build from source.
+
+## Reporting
+Open a GitHub issue, or use GitHub private vulnerability reporting.
