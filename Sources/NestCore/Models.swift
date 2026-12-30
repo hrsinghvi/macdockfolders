@@ -1,0 +1,74 @@
+import AppKit
+
+/// An app inside a folder. Safari web apps are ordinary `.app` bundles too.
+public struct AppRef: Codable, Hashable, Sendable {
+    public var path: String
+    public var bundleID: String?
+
+    /// Nil unless `url` is an existing `.app` bundle.
+    public init?(url: URL) {
+        var isDirectory: ObjCBool = false
+        guard url.isFileURL, url.pathExtension == "app",
+            FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+            isDirectory.boolValue
+        else { return nil }
+        path = url.standardizedFileURL.path
+        bundleID = Bundle(url: url)?.bundleIdentifier
+    }
+
+    /// Where the app is now. Follows moved apps by bundle id; nil when it is gone.
+    public func resolvedURL() -> URL? {
+        if FileManager.default.fileExists(atPath: path) { return URL(filePath: path) }
+        guard let bundleID else { return nil }
+        return NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+    }
+
+    public var name: String {
+        URL(filePath: path).deletingPathExtension().lastPathComponent
+    }
+}
+
+public struct Folder: Codable, Identifiable, Hashable, Sendable {
+    public let id: UUID
+    public var name: String
+    public var apps: [AppRef]
+
+    public init(id: UUID = UUID(), name: String, apps: [AppRef]) {
+        self.id = id
+        self.name = name
+        self.apps = apps
+    }
+}
+
+/// One icon in the Dock. `frame` is in Cocoa global coordinates (origin bottom-left).
+public struct DockItem: Hashable, Sendable {
+    public let url: URL
+    public let frame: CGRect
+
+    public init(url: URL, frame: CGRect) {
+        self.url = url
+        self.frame = frame
+    }
+}
+
+public enum DockEdge: String, Sendable { case bottom, left, right }
+
+/// Written by a folder app to `NestPaths.inbox` when apps are dropped on it.
+public struct AddRequest: Codable, Sendable {
+    public let folder: UUID
+    public let paths: [String]
+
+    public init(folder: UUID, paths: [String]) {
+        self.folder = folder
+        self.paths = paths
+    }
+}
+
+public enum NestPaths {
+    public static let bundleID = "dev.nest.app"
+    public static let inboxNotification = "dev.nest.inbox"
+    public static let support = URL.applicationSupportDirectory.appending(path: "Nest")
+    public static let inbox = support.appending(path: "inbox")
+    public static let backups = support.appending(path: "backups")
+    public static let folderApps = URL.homeDirectory.appending(path: "Applications/Nest")
+}
