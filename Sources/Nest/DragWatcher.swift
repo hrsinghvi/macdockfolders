@@ -3,12 +3,13 @@ import NestCore
 
 /// Notices when an app is dropped on a Dock icon. Mouse only; keeps nothing after a drag.
 final class DragWatcher {
-    /// Lets the Dock finish its own drop before the merge is reported.
-    private static let settleDelay: Duration = .seconds(0.5)
+    /// Lets the Dock end the drag before it is restarted.
+    private static let settleDelay: Duration = .milliseconds(50)
 
-    private let onDrop: (_ dragged: URL, _ target: URL) -> Void
+    /// Merges, and returns the folder once it is in the Dock.
+    private let onDrop: (_ dragged: URL, _ target: URL) async -> URL?
     private let pasteboard = NSPasteboard(name: .drag)
-    private let hint = MergeHint()
+    private let hint: MergeHint
     private var monitor: Any?
 
     // The current drag.
@@ -19,7 +20,11 @@ final class DragWatcher {
     /// The Dock takes a dragged icon out of its list. Seeing it back means Esc cancelled the drag.
     private var leftDock = false
 
-    init(onDrop: @escaping (_ dragged: URL, _ target: URL) -> Void) {
+    init(
+        preview: @escaping (_ target: URL, _ dragged: URL) -> NSImage,
+        onDrop: @escaping (_ dragged: URL, _ target: URL) async -> URL?
+    ) {
+        hint = MergeHint(preview: preview)
         self.onDrop = onDrop
     }
 
@@ -89,6 +94,7 @@ final class DragWatcher {
         var tracker = tracker ?? DragTracker(dragged: dragged)
         tracker.update(point: point, time: now, items: items)
         self.tracker = tracker
+        if let hovered = tracker.hovered { hint.prepare(hovered, with: dragged) }
         // The tracker keeps the frame from when the pointer came in; the icon has since moved.
         let target = tracker.target(at: now, optionHeld: optionHeld)
         hint.show(target.map { old in items.first { $0.url == old.url } ?? old }, with: dragged)
@@ -97,15 +103,20 @@ final class DragWatcher {
     private var optionHeld: Bool { NSEvent.modifierFlags.contains(.option) }
 
     private func finish(optionHeld: Bool) {
-        defer { reset() }
         guard poll != nil, let dragged,
             let target = tracker?.target(
                 at: ProcessInfo.processInfo.systemUptime, optionHeld: optionHeld)
-        else { return }
-        Task { [weak self] in
+        else { return reset() }
+        hint.show(target, with: dragged)
+        hint.settle()
+        endDrag()
+        Task {
             try? await Task.sleep(for: Self.settleDelay)
-            guard let self, monitor != nil else { return }
-            onDrop(dragged, target.url)
+            if let folder = await onDrop(dragged, target.url) {
+                hint.finish(on: folder)
+            } else {
+                hint.hide()
+            }
         }
     }
 
@@ -119,11 +130,15 @@ final class DragWatcher {
     }
 
     private func reset() {
+        endDrag()
+        hint.hide()
+    }
+
+    private func endDrag() {
         poll?.invalidate()
         poll = nil
         dragged = nil
         tracker = nil
         leftDock = false
-        hint.hide()
     }
 }

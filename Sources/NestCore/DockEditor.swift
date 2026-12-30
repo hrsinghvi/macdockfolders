@@ -121,6 +121,9 @@ public struct DockEditor {
         try backUp(current)
         try prefs.write(entries)
         prefs.restart()
+        // The Dock may have saved its own list just before it was stopped. It reads ours again
+        // while it starts.
+        try prefs.write(entries)
     }
 
     private func backUp(_ entries: [DockEntry]) throws {

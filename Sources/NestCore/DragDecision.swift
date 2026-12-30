@@ -36,6 +36,9 @@ public struct DragTracker {
         self.hover?.since = centered ? hover.since ?? time : nil
     }
 
+    /// The icon under the pointer, whether or not it would merge yet.
+    public var hovered: URL? { Self.canMerge(dragged) ? hover?.item.url : nil }
+
     /// The icon to merge with if the drag ended now, or nil for a reorder.
     public func target(at time: TimeInterval, optionHeld: Bool) -> DockItem? {
         guard Self.canMerge(dragged), let hover, let since = hover.since,

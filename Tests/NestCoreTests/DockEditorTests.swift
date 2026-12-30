@@ -56,7 +56,8 @@ private func equal(_ a: [DockEntry]?, _ b: [DockEntry]?) -> Bool {
     let editor = DockEditor(prefs: dock, backups: backupsDirectory())
     try editor.apply(removing: [app("A"), app("B")], inserting: [app("S")], at: app("B"))
     #expect(dock.names == ["S", "C"])
-    #expect(dock.writes == 1)
+    // Again after the restart, in case the Dock saved its own list in between.
+    #expect(dock.writes == 2)
     #expect(dock.restarts == 1)
 }
 

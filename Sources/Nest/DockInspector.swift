@@ -68,15 +68,21 @@ enum DockInspector {
     }
 
     private static func item(_ element: AXUIElement) -> DockItem? {
-        guard let url = attribute(element, kAXURLAttribute) as? URL, url.pathExtension == "app",
-            let position = attribute(element, kAXPositionAttribute),
-            let size = attribute(element, kAXSizeAttribute),
-            CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
+        // One question instead of three: the Dock answers between drawing its own animations.
+        var answer: CFArray?
+        let names = [kAXURLAttribute, kAXPositionAttribute, kAXSizeAttribute] as CFArray
+        AXUIElementCopyMultipleAttributeValues(element, names, [], &answer)
+        guard let values = answer as? [AnyObject], values.count == 3,
+            let url = values[0] as? URL, url.pathExtension == "app"
+        else { return nil }
+        let (position, size) = (values[1], values[2])
+        guard CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
         else { return nil }
         var origin = CGPoint.zero
         var extent = CGSize.zero
-        AXValueGetValue(position as! AXValue, .cgPoint, &origin)
-        AXValueGetValue(size as! AXValue, .cgSize, &extent)
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+            AXValueGetValue(size as! AXValue, .cgSize, &extent)
+        else { return nil }
         // Accessibility uses a top-left origin on the primary screen; Cocoa uses bottom-left.
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         let frame = CGRect(
