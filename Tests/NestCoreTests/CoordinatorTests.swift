@@ -148,3 +148,16 @@ private func app(_ name: String) -> URL { URL(filePath: "/System/Applications/\(
     #expect(box.dock.names == ["Mail", "Notes", "Calendar", "Music"])
     #expect(box.nest.folders.isEmpty && box.folderApps.isEmpty)
 }
+
+@MainActor @Test func leftoverFolderAppIsNotInTheWay() throws {
+    let box = try Sandbox()
+    for name in ["Folder", "Work"] {
+        try FileManager.default.createDirectory(
+            at: box.root.appending(path: "apps/\(name).app"), withIntermediateDirectories: true)
+    }
+    let folder = try box.nest.makeFolder(target: app("Notes"), dragged: app("Music"))
+    #expect(folder.name == "Folder 2")
+    try box.nest.rename(folder.id, to: "Work")
+    #expect(box.nest.folders.map(\.name) == ["Work 2"])
+    #expect(box.dock.names == ["Mail", "Work 2", "Calendar"])
+}

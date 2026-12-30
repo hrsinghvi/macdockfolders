@@ -73,8 +73,12 @@ func popupCentersOnTheIcon(screen: CGRect) {
     let hidden = CGRect(x: 640, y: -115, width: 94, height: 110)
     let anchor = PopupPlacement.follow(nil, icon: hidden, screen: main, edge: .bottom)
     #expect(anchor.maxY == 96)
-    let right = CGRect(x: 1445, y: 300, width: 94, height: 94)
-    #expect(PopupPlacement.follow(nil, icon: right, screen: main, edge: .right).minX <= 1346)
+    // Same distance from the edge on every side.
+    let left = CGRect(x: -115, y: 300, width: 110, height: 94)
+    #expect(PopupPlacement.follow(nil, icon: left, screen: main, edge: .left).maxX == 96)
+    let right = CGRect(x: main.maxX + 5, y: 300, width: 110, height: 94)
+    #expect(
+        PopupPlacement.follow(nil, icon: right, screen: main, edge: .right).minX == main.maxX - 96)
 }
 
 @Test(arguments: [DockEdge.bottom, .left, .right], [main, second])

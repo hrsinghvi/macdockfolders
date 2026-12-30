@@ -32,22 +32,24 @@ public enum PopupPlacement {
         // A hidden Dock's icons are off screen; this is about where they are when it shows.
         let margin: CGFloat = 8
         var anchor = icon
+        // The Dock reports more room beyond an icon than it draws; without this its name label
+        // shows between the icon and the popup.
+        let blank = (edge == .left || edge == .right ? icon.width : icon.height) * 0.2
         switch edge {
         case .bottom, .top:
-            // The Dock reports more room above an icon than it draws; without this its name label
-            // shows between the icon and the popup.
-            let blank = icon.height * 0.2
             let top = max(
                 old?.maxY ?? -.infinity, icon.maxY - blank,
                 screen.minY + icon.height + margin - blank)
             anchor.size.height = top - icon.minY
         case .left:
             let right = max(
-                old?.maxX ?? icon.maxX, icon.maxX, screen.minX + icon.width + margin)
+                old?.maxX ?? -.infinity, icon.maxX - blank,
+                screen.minX + icon.width + margin - blank)
             anchor.size.width = right - icon.minX
         case .right:
             let left = min(
-                old?.minX ?? icon.minX, icon.minX, screen.maxX - icon.width - margin)
+                old?.minX ?? .infinity, icon.minX + blank,
+                screen.maxX - icon.width - margin + blank)
             anchor.origin.x = left
             anchor.size.width = icon.maxX - left
         }

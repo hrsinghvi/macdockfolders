@@ -91,7 +91,9 @@ final class DragWatcher {
         var tracker = tracker ?? DragTracker(dragged: dragged)
         tracker.update(point: point, time: now, items: items)
         self.tracker = tracker
-        hint.show(tracker.target(at: now, optionHeld: optionHeld), with: dragged)
+        // The tracker keeps the frame from when the pointer came in; the icon has since moved.
+        let target = tracker.target(at: now, optionHeld: optionHeld)
+        hint.show(target.map { old in items.first { $0.url == old.url } ?? old }, with: dragged)
     }
 
     private var optionHeld: Bool { NSEvent.modifierFlags.contains(.option) }

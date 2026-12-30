@@ -58,7 +58,7 @@ final class Coordinator {
         let refs = usable(apps)
         guard Set(refs.map(\.path)).count >= 2 else { throw NestError.needsTwoApps }
         defer { folders = store.folders }
-        let folder = try store.create(name: name, apps: refs)
+        let folder = try store.create(name: freeName(name), apps: refs)
         do {
             let stub = try stubs.build(folder)
             try dock.apply(
@@ -98,7 +98,7 @@ final class Coordinator {
     func rename(_ id: UUID, to name: String) throws {
         guard let before = folder(id), before.name != name else { return }
         defer { folders = store.folders }
-        try store.rename(id, to: name)
+        try store.rename(id, to: freeName(name, except: before.name))
         guard let after = store.folders.first(where: { $0.id == id }), after.name != before.name
         else { return }
         let old = appURL(before)
@@ -169,6 +169,13 @@ final class Coordinator {
         } else if iconChanged {
             prefs.restart()
         }
+    }
+
+    /// A name no folder has and no file in the way, such as a folder app left by an older Nest.
+    private func freeName(_ name: String, except own: String? = nil) -> String {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: folderApps.path)) ?? []
+        let taken = files.map { ($0 as NSString).deletingPathExtension } + folders.map(\.name)
+        return FolderStore.sanitized(name, existing: taken.filter { $0 != own })
     }
 
     private var dockURLs: [URL] {

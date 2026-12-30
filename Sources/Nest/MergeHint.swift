@@ -10,14 +10,21 @@ final class MergeHint {
 
     func show(_ target: DockItem?, with dragged: URL) {
         guard let target else { return hide() }
-        guard shownFor != target.url else { return }
+        // Dock items are longer than their icon, with the blank part on the side facing the screen.
+        let side = min(target.frame.width, target.frame.height)
+        var icon = CGRect(origin: target.frame.origin, size: CGSize(width: side, height: side))
+        if DockInspector.edge == .right { icon.origin.x = target.frame.maxX - side }
+        let frame = icon.insetBy(dx: -side * 0.3, dy: -side * 0.3)
+        if shownFor == target.url {
+            panel?.setFrameOrigin(
+                CGPoint(
+                    x: frame.midX - (panel?.frame.width ?? 0) / 2,
+                    y: frame.midY - (panel?.frame.height ?? 0) / 2))
+            return
+        }
         hide()
         shownFor = target.url
 
-        // Dock items are taller than their icon, with the blank part on top.
-        let side = target.frame.width
-        let icon = CGRect(
-            x: target.frame.minX, y: target.frame.minY, width: side, height: side)
         let isFolder = target.url.path.hasPrefix(NestPaths.folderApps.path)
         let image =
             isFolder
@@ -25,7 +32,7 @@ final class MergeHint {
             : FolderIcon.render(apps: [target.url, dragged], size: 512)
 
         let panel = NSPanel(
-            contentRect: icon.insetBy(dx: -side * 0.3, dy: -side * 0.3),
+            contentRect: frame,
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .popUpMenu
         panel.isOpaque = false

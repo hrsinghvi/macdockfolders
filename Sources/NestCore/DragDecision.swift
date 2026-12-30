@@ -30,7 +30,9 @@ public struct DragTracker {
             hover = (under, nil)
         }
         guard let hover else { return }
-        let centered = Self.center(of: hover.item).contains(point)
+        // The icon may have moved since; following it to where it is now counts too.
+        let live = items.first { $0.url == hover.item.url } ?? hover.item
+        let centered = [hover.item, live].contains { Self.center(of: $0).contains(point) }
         self.hover?.since = centered ? hover.since ?? time : nil
     }
 

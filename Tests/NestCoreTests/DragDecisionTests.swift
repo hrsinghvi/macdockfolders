@@ -75,3 +75,14 @@ private func target(
     }
     #expect(tracker.target(at: 1.7, optionHeld: false)?.url == app("Calendar"))
 }
+
+/// Seen on a left Dock: the icon moves under the pointer after the pointer came in at its edge.
+@Test func restingOnTheMovedIconMerges() {
+    var tracker = DragTracker(dragged: app("Dragged"))
+    let point = CGPoint(x: 105, y: 50)
+    tracker.update(point: point, time: 0, items: [item("A", at: 100)])
+    for time in [0.1, 0.4, 0.7] {
+        tracker.update(point: point, time: time, items: [item("A", at: 55)])
+    }
+    #expect(tracker.target(at: 0.7, optionHeld: false)?.url == app("A"))
+}
