@@ -112,7 +112,7 @@ final class PopupController {
             edge: edge,
             actions: .init(
                 launch: {
-                    NSWorkspace.shared.openApplication(at: $0, configuration: .init())
+                    AppLauncher.open($0)
                 },
                 remove: { [coordinator] app in
                     try edit { try coordinator.remove(app, from: id) }

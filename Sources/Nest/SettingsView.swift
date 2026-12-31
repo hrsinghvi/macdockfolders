@@ -8,6 +8,7 @@ struct SettingsView: View {
     let onRequestAccess: () -> Void
 
     @AppStorage("showMenuBarIcon") private var showMenuBarIcon = true
+    @AppStorage(AppLauncher.hidingKey) private var hideOpenApps = false
     @State private var loginStatus = SMAppService.mainApp.status
     @State private var loginError: String?
     @State private var trusted = DockInspector.isTrusted
@@ -54,6 +55,17 @@ struct SettingsView: View {
                 if !showMenuBarIcon {
                     Text("Open Nest again to get back to this window.")
                 }
+            }
+
+            Section {
+                Toggle("Hide open apps from the Dock (experimental)", isOn: $hideOpenApps)
+            } footer: {
+                Text(
+                    """
+                    Apps you open from a folder show only in that folder. While hidden, an app \
+                    has no menus at the top of the screen and is not in Command-Tab. Apps that \
+                    are open already are hidden the next time you open them from a folder.
+                    """)
             }
 
             Section {
