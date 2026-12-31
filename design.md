@@ -28,7 +28,7 @@ Failure even if it "works": popup feels unlike Apple's; a user loses their Dock 
 ## Look
 **Folder icon (Dock):** clear glass rounded-square tile, 2x2 mini icons (first four apps). A Dock icon made at runtime is a static image, so this is a translucent glass-style rendering, not live refraction.
 
-**Popup:** real Liquid Glass (`glassEffect`), folder title on top, 2x2 grid with app names, 4 apps per page, page dots, a dot under each open app, pointer toward the folder. Follows light/dark and the system Liquid Glass setting. Works with the Dock at bottom, left or right.
+**Popup:** real Liquid Glass (`glassEffect`), folder title on top, 2x2 grid with app names, 4 apps per page, page dots, pointer toward the folder. Follows light/dark and the system Liquid Glass setting. Works with the Dock at bottom, left or right.
 
 ```
           Work
@@ -68,6 +68,7 @@ Failure even if it "works": popup feels unlike Apple's; a user loses their Dock 
 | `HotKeys`, `AppLauncher` | Folder shortcuts; opening apps, hidden from the Dock if wanted. |
 | `DockSession`, `DockHiding`, `ClickTap` | Hold Dock changes back while folders are edited: keep the Dock on screen, cover icons that are out of date, take clicks on them. |
 | `PopupController` | Non-activating panel positioned at the folder, hosting SwiftUI. |
+| `DockDots` | Green dots over a folder's Dock icon, on the apps in it that are open. Drawn on top, because a new icon would need a Dock restart. |
 | `SettingsView`, `MenuBarItem` | Settings window and menu bar item. |
 
 Folder apps declare they accept application bundles, so Finder drops onto a folder arrive as an open-file event. This is the fallback path if `DragWatcher` proves unreliable.

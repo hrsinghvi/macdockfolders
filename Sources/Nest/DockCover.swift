@@ -118,11 +118,16 @@ final class DockCover: NSObject {
         if let tracked, let frame = tracker.frame(of: tracked) { place(frame) }
     }
 
-    private func place(_ item: CGRect) {
-        // The icon sits in the middle of its Dock item, a little smaller than the item is wide.
+    /// The icon sits in the middle of its Dock item, a little smaller than the item is wide.
+    static func icon(in item: CGRect) -> CGRect {
         let side = min(item.width, item.height) - 4
-        let icon = CGRect(
+        return CGRect(
             x: item.midX - side / 2, y: item.midY - side / 2, width: side, height: side)
+    }
+
+    private func place(_ item: CGRect) {
+        let icon = Self.icon(in: item)
+        let side = icon.width
         let margin = side * (Self.room - 1) / 2
         let frame = icon.insetBy(dx: -margin, dy: -margin)
         guard let panel, panel.frame != frame else { return }

@@ -73,3 +73,13 @@ private func style(
     #expect(try pixels(style(icon: .symbol("no.such.symbol"))) == plain)
     #expect(try pixels(style(icon: .emoji(""))) == plain)
 }
+
+@Test func dotsMarkOpenAppsThatShow() {
+    let dots = FolderIcon.dots(open: [true, false, false, true, true], style: FolderStyle())
+    #expect(dots.count == 2)
+    #expect(dots[0].midX < 0.5 && dots[0].midY > 0.5)
+    #expect(dots[1].midX > 0.5 && dots[1].midY < 0.5)
+    // An emoji shows no apps, so one dot stands for all of them.
+    #expect(FolderIcon.dots(open: [false, true, true], style: style(icon: .emoji("🐣"))).count == 1)
+    #expect(FolderIcon.dots(open: [false], style: style(icon: .emoji("🐣"))).isEmpty)
+}

@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var popup: PopupController?
     private var session: DockSession?
     private var watcher: DragWatcher?
+    private var dots: DockDots?
     private var menuBarItem: MenuBarItem?
     private var window: NestWindow?
     private var hotKeys: HotKeys?
@@ -94,10 +95,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             preview: { [weak self] in self?.preview($0, $1) ?? NSImage() },
             onDrop: { [weak self] in self?.dropped($0, on: $1, preview: $2) })
         self.watcher = watcher
+        let dots = session.map { DockDots(coordinator: coordinator, session: $0) }
+        self.dots = dots
         Task {
             // macOS doesn't announce when the permission is granted.
             while !DockInspector.isTrusted { try? await Task.sleep(for: .seconds(1)) }
             watcher.start()
+            dots?.start()
         }
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(drainInbox), name: .init(NestPaths.inboxNotification),

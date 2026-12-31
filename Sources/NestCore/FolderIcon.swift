@@ -41,10 +41,34 @@ public enum FolderIcon {
         return image
     }
 
+    /// Where dots go that mark open apps, in parts of the icon's size from its bottom left: on
+    /// each app that shows, or one for all when the icon doesn't show apps.
+    public static func dots(open: [Bool], style: FolderStyle) -> [CGRect] {
+        let size: CGFloat = 104
+        let corners =
+            if style.icon == .apps {
+                open.prefix(4).indices.filter { open[$0] }.map { index in
+                    // The lower right corner of the app's own tile.
+                    CGPoint(x: origin(index).x + 336, y: origin(index).y + 36)
+                }
+            } else {
+                open.contains(true) ? [CGPoint(x: 880, y: 144)] : []
+            }
+        return corners.map {
+            CGRect(
+                x: ($0.x - size * 0.7) / 1024, y: ($0.y - size * 0.3) / 1024,
+                width: size / 1024, height: size / 1024)
+        }
+    }
+
+    private static func origin(_ index: Int) -> CGPoint {
+        CGPoint(x: index % 2 == 0 ? 143 : 509, y: index < 2 ? 509 : 143)
+    }
+
     private static func draw(_ apps: [URL]) {
         for (index, app) in apps.prefix(4).enumerated() {
             // App icons carry the same 100/1024 margin, so neighbours overlap to sit closer.
-            let origin = CGPoint(x: index % 2 == 0 ? 143 : 509, y: index < 2 ? 509 : 143)
+            let origin = origin(index)
             // Safari is a symlink; its own icon would carry an alias arrow.
             NSWorkspace.shared.icon(forFile: app.resolvingSymlinksInPath().path)
                 .draw(in: CGRect(origin: origin, size: CGSize(width: 372, height: 372)))

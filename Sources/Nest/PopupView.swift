@@ -6,8 +6,6 @@ struct PopupView: View {
     @Bindable var model: PopupModel
     /// The app under the pointer.
     @State private var hovered: AppRef?
-    /// Paths and bundle ids of the apps that are open, also those without a Dock icon.
-    @State private var open: Set<String> = []
     @FocusState private var titleFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -20,11 +18,6 @@ struct PopupView: View {
         }
         .coordinateSpace(.named("popup"))
         .ignoresSafeArea()
-        .onReceive(NSWorkspace.shared.publisher(for: \.runningApplications)) { apps in
-            open = Set(
-                apps.flatMap { [$0.bundleURL?.standardizedFileURL.path, $0.bundleIdentifier] }
-                    .compactMap(\.self))
-        }
         .onChange(of: model.pages) { model.clampPage() }
         .onChange(of: model.naming, initial: true) { titleFocused = model.naming }
         .onChange(of: titleFocused) {
@@ -189,7 +182,6 @@ struct PopupView: View {
         let slot = model.slot(of: app)
         let center = model.layout.iconCenter(slot)
         let missing = model.icon(of: app) == nil
-        let isOpen = app.isOpen(in: open)
         return Button {
             model.launch(app)
         } label: {
@@ -203,15 +195,6 @@ struct PopupView: View {
                 }
             }
             .frame(width: model.layout.cell.width - 8)
-            .overlay(alignment: .bottom) {
-                // As under open apps in the Dock. Text, because glass dims shapes.
-                Text(verbatim: "●")
-                    .font(.system(size: 7))
-                    .fixedSize()
-                    .frame(height: 5)
-                    .offset(y: 8)
-                    .opacity(isOpen ? 1 : 0)
-            }
             .contentShape(.rect)
         }
         .buttonStyle(IconButtonStyle())
@@ -238,7 +221,6 @@ struct PopupView: View {
         .help(app.name)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(missing ? "\(app.name), not installed" : app.name)
-        .accessibilityValue(isOpen ? "Open" : "")
         .accessibilityAddTraits(.isButton)
         .accessibilitySortPriority(-Double(slot))
         .accessibilityAction { model.launch(app) }
