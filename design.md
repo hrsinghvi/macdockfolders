@@ -68,7 +68,7 @@ Failure even if it "works": popup feels unlike Apple's; a user loses their Dock 
 | `AppSwitcher` | Option-Tab or Command-Tab, with the apps that have no Dock icon. |
 | `SystemSwitcher` | Turns the Command-Tab of macOS off and on with a private call (`CGSSetSymbolicHotKeyEnabled`). The setting outlives Nest, so it is undone on quit and on crashes. |
 | `HotKeys`, `AppLauncher` | Folder shortcuts; opening apps, hidden from the Dock if wanted. |
-| `DockSession`, `DockHiding`, `ClickTap` | Hold Dock changes back while folders are edited: keep the Dock on screen, cover icons that are out of date, take clicks on them. |
+| `DockSession`, `DockHiding`, `ClickTap` | Hold Dock changes back while folders are edited: cover icons that are out of date, take clicks on them. |
 | `PopupController` | Non-activating panel positioned at the folder, hosting SwiftUI. |
 | `DockDots` | Green dots over a folder's Dock icon, on the apps in it that are open. Drawn on top, because a new icon would need a Dock restart. |
 | `SettingsView`, `MenuBarItem` | Settings window and menu bar item. |
@@ -80,7 +80,7 @@ Recorded on macOS 27.0.1 with magnification and auto-hide on.
 - **Merge rule:** the Dock slides an icon aside as soon as the pointer enters it, and magnification moves the others. So each icon's frame is remembered from the moment the pointer enters it. Resting 0.5 s within the middle 60% of that frame, or of where the icon is now, merges; Option merges at once; anything else is a reorder. A folder preview appears when letting go would merge.
 - **Dock restarts:** a Dock that is asked to quit saves its old list over ours if the last change was under about 2 seconds ago, which made folders vanish. It is killed instead (`killall -KILL`).
 - **Popup position:** follows the icon's middle along the Dock every frame and never moves toward it, so magnification and auto-hide don't make it bob. From the menu bar it hangs from Nest's icon.
-- **One restart, out of sight:** the Dock only learns of a change by restarting, which hides it and looks choppy. So changes wait until the popup is closed and the Dock is hidden (or, if it never hides, until the pointer leaves it). Until then the Dock is kept from hiding (`CoreDockSetAutoHideEnabled`, a private call; without it the Dock just hides as usual) and a cover with the new folder icon lies over the old one, animated by Core Animation.
+- **One restart, out of sight:** the Dock only learns of a change by restarting, which hides it and looks choppy. So changes wait until the popup is closed and the Dock is hidden (or, if it never hides, until the pointer leaves it). A Dock that hides by itself does so as usual, also under an open popup: keeping it up (`CoreDockSetAutoHideEnabled`) makes macOS move every window out of its way. Until then a cover with the new folder icon lies over the old one, animated by Core Animation.
 - **Dragged app:** the Dock removes it itself, without a restart, when Nest picks "Remove from Dock" in its menu. The menu shows for a frame or two. Skipped for running apps, which keep their icon anyway, unless they run without one.
 - **Stale icons:** the Dock remembers an icon per entry, so a folder whose icon changed gets a new entry.
 - **Opening speed:** starting a folder app takes about 0.1 s, so with permission Nest opens the popup itself on mouse up and ignores the folder app's request that follows.

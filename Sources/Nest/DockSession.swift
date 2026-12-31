@@ -49,10 +49,9 @@ final class DockSession {
 
     // MARK: Session
 
-    func popupOpened(inDock: Bool) {
+    func popupOpened() {
         popupOpen = true
         start()
-        if inDock { DockHiding.pause() }
     }
 
     func popupClosed() { popupOpen = false }
@@ -60,7 +59,6 @@ final class DockSession {
     /// Turns the drag's preview into the cover of the new folder.
     func merge(_ dragged: URL, onto target: URL, preview: DockCover) throws -> Folder {
         start()
-        DockHiding.pause()
         changing = true
         defer { changing = false }
         let folder = try coordinator.makeFolder(target: target, dragged: dragged)
@@ -73,7 +71,6 @@ final class DockSession {
     func edit(_ id: UUID, preview: DockCover? = nil, _ change: () throws -> Void) throws {
         guard let before = coordinator.folder(id) else { return try change() }
         start()
-        if preview != nil { DockHiding.pause() }
         let tile = tile(of: before)
         let wasInDock = coordinator.isInDock(before)
         changing = true
@@ -180,8 +177,6 @@ final class DockSession {
 
     /// Applies everything now, for when Nest quits.
     func finish() {
-        DockHiding.resume()
-        DockHiding.settle()
         try? coordinator.releaseDock()
     }
 
@@ -197,9 +192,8 @@ final class DockSession {
 
     private func check() {
         guard !popupOpen, !committing, !changing, NSEvent.pressedMouseButtons == 0 else { return }
-        if coordinator.wantsDockNow { return DockHiding.isPaused ? DockHiding.resume() : commit() }
+        if coordinator.wantsDockNow { return commit() }
         guard !windowInUse else { return }
-        if DockHiding.isPaused { return DockHiding.resume() }
         guard coordinator.hasHeldEdits else { return end() }
         // Still pointing at the Dock: there may be more to come.
         let busy =
@@ -213,7 +207,6 @@ final class DockSession {
 
     private func commit() {
         committing = true
-        DockHiding.settle()
         do { try coordinator.releaseDock() } catch {
             Task { NSApp.presentError(error) }
         }

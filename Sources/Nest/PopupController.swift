@@ -156,7 +156,7 @@ final class PopupController {
         let panel = PopupPanel(model: model, screen: screen)
         panel.title = folder.name
         open = Open(id: id, model: model, panel: panel)
-        session.popupOpened(inDock: inDock)
+        session.popupOpened()
         panel.makeKeyAndOrderFront(nil)
         watchClicks()
         if inDock {
