@@ -32,11 +32,14 @@ enum AppLauncher {
             let hidden = key("_kLSOpenOptionUIElementLaunchKey"),
             let activate = key("_kLSOpenOptionActivateKey")
         else { return false }
-        let options = [hidden: true, activate: true] as CFDictionary
-        unsafeBitCast(symbol, to: Open.self)([] as CFArray, app as CFURL, options) { _, _, _ in
-            // Again either way: a background app starts behind the other windows, and opening it once
-            // more brings it to the front.
-            openNormally(app)
+        let open = unsafeBitCast(symbol, to: Open.self)
+        // Values the callback can take along; they are constants of LaunchServices.
+        nonisolated(unsafe) let options = [hidden: true, activate: true] as CFDictionary
+        open([] as CFArray, app as CFURL, options) { _, _, error in
+            if error != nil { return openNormally(app) }
+            // A background app starts behind the other windows; opening it again brings it to the
+            // front. A normal open would give it its Dock icon back.
+            open([] as CFArray, app as CFURL, options) { _, _, _ in }
         }
         return true
     }
