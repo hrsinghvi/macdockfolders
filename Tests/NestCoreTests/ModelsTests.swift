@@ -16,3 +16,10 @@ import Testing
     app.bundleID = "dev.nest.does-not-exist"
     #expect(app.resolvedURL() == nil)
 }
+
+@Test func openAppsAreFoundByPathOrBundleID() throws {
+    let app = try #require(AppRef(url: URL(filePath: "/System/Applications/Notes.app")))
+    #expect(app.isOpen(in: ["/System/Applications/Notes.app"]))
+    #expect(app.isOpen(in: ["/moved/Notes.app", "com.apple.Notes"]))
+    #expect(!app.isOpen(in: ["/System/Applications/Mail.app", "com.apple.mail"]))
+}

@@ -23,6 +23,11 @@ public struct AppRef: Codable, Hashable, Sendable {
         return NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
     }
 
+    /// `open` has the paths and bundle ids of open apps: an app may have moved since.
+    public func isOpen(in open: Set<String>) -> Bool {
+        open.contains(path) || bundleID.map(open.contains) == true
+    }
+
     public var name: String {
         URL(filePath: path).deletingPathExtension().lastPathComponent
     }
