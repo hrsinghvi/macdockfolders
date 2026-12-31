@@ -31,7 +31,7 @@ You would rather not trust a download? [Build it yourself](#build-from-source), 
 
 ## Good to know
 
-- An app that is open still shows in the Dock, even when it is in a folder. **Hide open apps from the Dock** in settings changes that for apps you open from a folder. While hidden, they have no menus at the top of the screen and are not in Command-Tab.
+- An app that is open still shows in the Dock, even when it is in a folder. **Hide open apps from the Dock** in settings changes that for apps you open from a folder. While hidden, they have no menus at the top of the screen and are not in Command-Tab. Press **Option-Tab** instead: it works the same and has them too.
 - Changing a folder restarts the Dock. Nest waits until you are done and the Dock is hidden. If your Dock never hides, it blinks once when you move away from it.
 
 ## Uninstall

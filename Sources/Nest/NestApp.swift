@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBarItem: MenuBarItem?
     private var window: NestWindow?
     private var hotKeys: HotKeys?
+    private var switcher: AppSwitcher?
     private var settings: NSWindow?
 
     override init() {
@@ -50,11 +51,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Info.plist has Nest start without a Dock icon, so none flashes up when it is turned off.
     func applicationWillFinishLaunching(_: Notification) {
-        UserDefaults.standard.register(defaults: [Self.dockIconKey: true])
+        UserDefaults.standard.register(defaults: [
+            Self.dockIconKey: true, AppSwitcher.key: true,
+        ])
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(updateSwitcher), name: UserDefaults.didChangeNotification,
+            object: nil)
         NotificationCenter.default.addObserver(
             self, selector: #selector(updateDockIcon), name: UserDefaults.didChangeNotification,
             object: nil)
         updateDockIcon()
+    }
+
+    @objc private func updateSwitcher() {
+        switcher?.isOn = UserDefaults.standard.bool(forKey: AppSwitcher.key)
     }
 
     @objc private func updateDockIcon() {
@@ -112,6 +122,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             for await folders in Observations({ coordinator.folders }) { hotKeys.update(folders) }
         }
+        switcher = AppSwitcher(list: { AppSwitcher.openApps(in: coordinator.folders) })
+        updateSwitcher()
         if coordinator.folders.isEmpty || !DockInspector.isTrusted || openedByUser(notification) {
             window?.show()
         }

@@ -11,8 +11,14 @@ enum AppLauncher {
         folder.style.hidesOpenApps ?? UserDefaults.standard.bool(forKey: hidingKey)
     }
 
+    /// Paths of apps opened without a Dock icon, which may leave their folder while they run.
+    private(set) static var openedHidden: Set<String> = []
+
     static func open(_ app: URL, from folder: Folder) {
-        if hides(folder), openHidden(app) { return }
+        if hides(folder), openHidden(app) {
+            openedHidden.insert(app.standardizedFileURL.path)
+            return
+        }
         openNormally(app)
     }
 
@@ -28,6 +34,17 @@ enum AppLauncher {
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
         for app in apps { open(app, from: folder) }
+    }
+
+    /// Opened again rather than activated: macOS only lets the app in front do that. A hidden app
+    /// stays hidden.
+    static func bringToFront(_ app: NSRunningApplication) {
+        guard let url = app.bundleURL else {
+            app.activate()
+            return
+        }
+        if app.activationPolicy != .regular, openHidden(url) { return }
+        openNormally(url)
     }
 
     private nonisolated static func openNormally(_ app: URL) {

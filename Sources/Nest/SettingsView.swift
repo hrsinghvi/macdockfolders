@@ -9,6 +9,7 @@ struct SettingsView: View {
 
     @AppStorage(AppDelegate.dockIconKey) private var showDockIcon = true
     @AppStorage("showMenuBarIcon") private var showMenuBarIcon = true
+    @AppStorage(AppSwitcher.key) private var optionTab = true
     @AppStorage(AppLauncher.hidingKey) private var hideOpenApps = false
     @State private var loginStatus = SMAppService.mainApp.status
     @State private var loginError: String?
@@ -63,6 +64,12 @@ struct SettingsView: View {
                     """)
             }
 
+            Section {
+                Toggle("Switch apps with Option-Tab", isOn: $optionTab)
+            } footer: {
+                Text("Works like Command-Tab, and also has the apps that are hidden.")
+            }
+
             Section("About") {
                 LabeledContent("Version", value: version)
                 LabeledContent {
@@ -90,7 +97,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 570)
+        .frame(width: 460, height: 640)
         .confirmationDialog("Restore your Dock?", isPresented: $confirmingRestore) {
             Button("Restore my Dock", role: .destructive, action: restore)
             Button("Cancel", role: .cancel) {}
