@@ -4,6 +4,8 @@ import SwiftUI
 /// The folder popup. Fills the screen and draws only the glass, so icons can be dragged off it.
 struct PopupView: View {
     @Bindable var model: PopupModel
+    /// The app under the pointer.
+    @State private var hovered: AppRef?
     @FocusState private var titleFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -16,6 +18,7 @@ struct PopupView: View {
         }
         .coordinateSpace(.named("popup"))
         .ignoresSafeArea()
+        .onChange(of: model.pages) { model.clampPage() }
         .onChange(of: model.naming, initial: true) { titleFocused = model.naming }
         .onChange(of: titleFocused) {
             guard titleFocused else {
@@ -37,7 +40,7 @@ struct PopupView: View {
             pointer: model.edge == .bottom || model.edge == .top
                 ? model.anchorPoint.x - frame.minX : model.anchorPoint.y - frame.minY)
         return VStack(spacing: 0) {
-            title.frame(height: PopupModel.header)
+            title.frame(height: PopupLayout.header)
             pages
             if let error = model.error {
                 Text(error)
@@ -45,7 +48,7 @@ struct PopupView: View {
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .frame(height: 32)
-                    .padding(.horizontal, PopupModel.inset)
+                    .padding(.horizontal, PopupLayout.inset)
             }
             if model.pages > 1 { dots }
             Spacer(minLength: 0)
@@ -59,7 +62,12 @@ struct PopupView: View {
                 .onTapGesture { model.clickedBackground() }
                 .accessibilityHidden(true)
         }
-        .modifier(Glass(shape: shape, solid: reduceTransparency))
+        .modifier(PopupGlass(shape: shape, style: model.style, solid: reduceTransparency))
+        .contextMenu {
+            if model.actions.openAll != nil, !model.isEmpty {
+                Button("Open All") { model.openAll() }
+            }
+        }
         .scaleEffect(model.shown || reduceMotion ? 1 : 0.3, anchor: origin(in: frame))
         .opacity(model.shown ? 1 : 0)
         .offset(x: frame.minX, y: frame.minY)
@@ -96,22 +104,28 @@ struct PopupView: View {
                 .padding(.vertical, 4)
                 .padding(.horizontal, 10)
                 .background(.quaternary, in: .capsule)
-                .frame(width: 176)
+                .frame(width: min(176, model.layout.width - 2 * PopupLayout.inset))
+        } else if model.inWindow {
+            name.padding(.horizontal, PopupLayout.inset)
         } else {
             Button {
                 model.startNaming()
             } label: {
-                Text(model.name)
-                    .font(.title3.weight(.semibold))
-                    .lineLimit(1)
-                    .padding(.vertical, 4)
-                    .padding(.horizontal, 10)
-                    .contentShape(.capsule)
+                name
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, PopupModel.inset)
+            .padding(.horizontal, PopupLayout.inset)
             .accessibilityHint("Renames the folder")
         }
+    }
+
+    private var name: some View {
+        Text(model.name)
+            .font(.title3.weight(.semibold))
+            .lineLimit(1)
+            .padding(.vertical, 4)
+            .padding(.horizontal, 10)
+            .contentShape(.capsule)
     }
 
     // MARK: Pages
@@ -120,7 +134,7 @@ struct PopupView: View {
         ScrollView(.horizontal) {
             HStack(spacing: 0) {
                 ForEach(0..<model.pages, id: \.self) { _ in
-                    Color.clear.frame(width: PopupModel.width)
+                    Color.clear.frame(width: model.layout.width)
                 }
             }
             .scrollTargetLayout()
@@ -135,7 +149,10 @@ struct PopupView: View {
         .scrollPosition(id: $model.page)
         .scrollDisabled(model.pages == 1)
         .animation(motion, value: model.page)
-        .frame(height: CGFloat(model.apps.count > 2 ? 2 : 1) * PopupModel.cell.height)
+        .frame(height: CGFloat(model.layout.rows(model.apps.count)) * model.layout.cell.height)
+        .overlay {
+            if model.isEmpty { Text("Drop apps here").foregroundStyle(.secondary) }
+        }
         // Clips at the glass sides but leaves room above for the remove badges.
         .mask { Rectangle().padding(.vertical, -12) }
     }
@@ -163,19 +180,21 @@ struct PopupView: View {
 
     private func cell(_ app: AppRef) -> some View {
         let slot = model.slot(of: app)
-        let center = PopupModel.iconCenter(slot)
+        let center = model.layout.iconCenter(slot)
         let missing = model.icon(of: app) == nil
         return Button {
             model.launch(app)
         } label: {
             VStack(spacing: 6) {
                 icon(app)
-                Text(app.name)
-                    .font(.callout)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(width: PopupModel.cell.width - 8)
+                if model.layout.showsNames {
+                    Text(app.name)
+                        .font(.callout)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
+            .frame(width: model.layout.cell.width - 8)
             .contentShape(.rect)
         }
         .buttonStyle(IconButtonStyle())
@@ -187,12 +206,16 @@ struct PopupView: View {
                 .onEnded { _ in model.pressEnded() }
         )
         .overlay(alignment: .top) {
-            if model.editing {
+            if model.editing || model.inWindow && hovered == app && model.drag == nil {
                 removeBadge(app)
-                    .offset(x: -PopupModel.icon / 2 + 3, y: -6)
+                    .offset(x: -model.layout.icon / 2 + 3, y: -6)
                     .transition(.scale.combined(with: .opacity))
             }
         }
+        .onHover { inside in
+            if inside { hovered = app } else if hovered == app { hovered = nil }
+        }
+        .contextMenu { Button("Remove from Folder") { model.remove(app) } }
         .modifier(Wiggle(active: model.editing && !reduceMotion, seed: slot))
         .opacity(model.drag?.app == app ? 0 : missing ? 0.5 : 1)
         .help(app.name)
@@ -203,10 +226,11 @@ struct PopupView: View {
         .accessibilityAction { model.launch(app) }
         .accessibilityAction(named: "Remove from folder") { model.remove(app) }
         .offset(
-            x: center.x - (PopupModel.cell.width - 8) / 2, y: center.y - PopupModel.icon / 2
+            x: center.x - (model.layout.cell.width - 8) / 2, y: center.y - model.layout.icon / 2
         )
         .animation(motion, value: slot)
         .animation(motion, value: model.editing)
+        .animation(motion, value: hovered)
     }
 
     @ViewBuilder private func icon(_ app: AppRef) -> some View {
@@ -218,7 +242,7 @@ struct PopupView: View {
                     .grayscale(1)
             }
         }
-        .frame(width: PopupModel.icon, height: PopupModel.icon)
+        .frame(width: model.layout.icon, height: model.layout.icon)
     }
 
     private func removeBadge(_ app: AppRef) -> some View {
@@ -288,29 +312,51 @@ private struct Wiggle: ViewModifier {
     }
 }
 
-private struct Glass: ViewModifier {
+private struct PopupGlass: ViewModifier {
     let shape: PopupShape
+    let style: FolderStyle
     let solid: Bool
 
     func body(content: Content) -> some View {
         if solid {
             content
-                .background(Color(nsColor: .windowBackgroundColor), in: shape)
+                .background(fill, in: shape)
                 .overlay { shape.stroke(.separator).allowsHitTesting(false) }
         } else {
-            content.glassEffect(.regular, in: shape)
+            // Clear glass alone leaves names hard to read on a busy wallpaper.
+            let clear = style.strength < 0.5
+            let plain = clear ? 0.1 + style.strength * 0.5 : (style.strength - 0.5) * 1.7
+            // The glass's own tint is too faint on something this big.
+            let tinted = 0.25 + style.strength * 0.65
+            content
+                .background(fill.opacity(tint == nil ? plain : tinted), in: shape)
+                .glassEffect((clear ? Glass.clear : .regular).tint(tint?.opacity(0.3)), in: shape)
         }
+    }
+
+    /// Mostly the window color, so names stay readable in light and dark mode.
+    private var fill: Color { tint.map { background.mix(with: $0, by: 0.55) } ?? background }
+
+    private var background: Color { Color(nsColor: .windowBackgroundColor) }
+
+    private var tint: Color? {
+        style.tint.map { Color(.sRGB, red: $0.red, green: $0.green, blue: $0.blue) }
     }
 }
 
 /// A rounded rectangle with a soft pointer on the Dock side, as one outline so it is one glass.
 nonisolated struct PopupShape: Shape {
-    let edge: DockEdge
+    /// Nil for no pointer.
+    let edge: DockEdge?
     /// Distance of the pointer along the Dock side, from the left or the top.
     var pointer: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        let tail = PopupModel.tail
+        guard let edge else {
+            return Path(
+                roundedRect: rect, cornerRadius: PopupLayout.radius, style: .continuous)
+        }
+        let tail = PopupLayout.tail
         let half: CGFloat = 17
         let vertical = edge == .bottom || edge == .top
         // Drawn pointing down from (0, 0), then turned toward the Dock.
@@ -327,7 +373,7 @@ nonisolated struct PopupShape: Shape {
         tip.closeSubpath()
 
         let length = vertical ? rect.width : rect.height
-        let limit = PopupModel.radius + half
+        let limit = PopupLayout.radius + half
         let along = min(max(pointer, limit), length - limit)
         var body = rect
         let turn: CGAffineTransform
@@ -350,7 +396,7 @@ nonisolated struct PopupShape: Shape {
             turn = CGAffineTransform(translationX: rect.minX + along, y: body.minY)
                 .rotated(by: .pi)
         }
-        return Path(roundedRect: body, cornerRadius: PopupModel.radius, style: .continuous)
+        return Path(roundedRect: body, cornerRadius: PopupLayout.radius, style: .continuous)
             .union(tip.applying(turn))
     }
 }

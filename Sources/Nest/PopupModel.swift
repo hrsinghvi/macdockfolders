@@ -2,6 +2,72 @@ import AppKit
 import NestCore
 import Observation
 
+/// Sizes that follow from the folder's style. Points are measured from the top-left of a page.
+nonisolated struct PopupLayout: Equatable {
+    static let inset: CGFloat = 16
+    static let header: CGFloat = 52
+    static let tail: CGFloat = 11
+    static let radius: CGFloat = 34
+
+    /// Apps per row and rows per page.
+    let grid: Int
+    let icon: CGFloat
+    let showsNames: Bool
+
+    /// Takes smaller icons than asked for when a full page would not fit in `room`.
+    init(_ style: FolderStyle, room: CGSize? = nil) {
+        let sizes: [FolderStyle.IconSize: CGFloat] = [.small: 48, .medium: 64, .large: 80]
+        let wanted = sizes[style.iconSize]!
+        let choices = sizes.values.filter { $0 <= wanted }.sorted(by: >)
+            .map { PopupLayout(grid: style.grid, icon: $0, showsNames: style.showsNames) }
+        self =
+            choices.first {
+                guard let room else { return true }
+                let full = $0.size(apps: .max)
+                return full.width <= room.width && full.height <= room.height
+            } ?? choices.last!
+    }
+
+    private init(grid: Int, icon: CGFloat, showsNames: Bool) {
+        (self.grid, self.icon, self.showsNames) = (grid, icon, showsNames)
+    }
+
+    var cell: CGSize {
+        showsNames
+            ? CGSize(width: icon + 48, height: icon + 36)
+            : CGSize(width: icon + 24, height: icon + 20)
+    }
+    var width: CGFloat { CGFloat(grid) * cell.width + 2 * Self.inset }
+    var perPage: Int { grid * grid }
+
+    func pages(_ apps: Int) -> Int { max(1, (apps - 1) / perPage + 1) }
+
+    /// Only as many as the first page needs.
+    func rows(_ apps: Int) -> Int { min(grid, max(1, (apps - 1) / grid + 1)) }
+
+    /// The popup without its pointer.
+    func size(apps: Int) -> CGSize {
+        CGSize(
+            width: width,
+            height: Self.header + CGFloat(rows(apps)) * cell.height + (pages(apps) > 1 ? 24 : 10))
+    }
+
+    /// Middle of a slot's icon, measured from the first page.
+    func iconCenter(_ slot: Int) -> CGPoint {
+        let onPage = slot % perPage
+        return CGPoint(
+            x: CGFloat(slot / perPage) * width + Self.inset
+                + (CGFloat(onPage % grid) + 0.5) * cell.width,
+            y: CGFloat(onPage / grid) * cell.height + 4 + icon / 2)
+    }
+
+    /// The nearest slot, counted from the start of the page.
+    func slot(at point: CGPoint) -> Int {
+        func index(_ distance: CGFloat) -> Int { min(max(Int(distance), 0), grid - 1) }
+        return index(point.y / cell.height) * grid + index((point.x - Self.inset) / cell.width)
+    }
+}
+
 /// What the popup shows and how it reacts. Knows nothing about `Coordinator`, so sample data works.
 /// Points are in the popup's own space: the screen, with a top-left origin.
 @Observable
@@ -13,6 +79,8 @@ final class PopupModel {
         /// `to` is the app's index after the move.
         var move: (_ from: Int, _ to: Int) throws -> Void
         var close: () -> Void
+        /// Nil hides the command.
+        var openAll: (() -> Void)?
     }
 
     struct Drag {
@@ -25,21 +93,19 @@ final class PopupModel {
         var dropped = false
     }
 
-    static let perPage = 4
-    static let width: CGFloat = 256
-    static let cell = CGSize(width: 112, height: 100)
-    static let icon: CGFloat = 64
-    static let inset: CGFloat = 16
-    static let header: CGFloat = 52
-    nonisolated static let tail: CGFloat = 11
-    nonisolated static let radius: CGFloat = 34
-
-    let edge: DockEdge
+    /// Nil when there is no icon to point at.
+    let edge: DockEdge?
+    /// Whether this is part of a window, which it then fills, and only shows the folder.
+    let inWindow: Bool
     let actions: Actions
     private let load: () -> Folder?
     private(set) var anchor: CGRect
     private let screen: CGRect
     private let visible: CGRect
+    /// What the Dock leaves for the popup.
+    private let room: CGSize?
+    /// For the moment it takes to close once the folder is gone.
+    private let firstStyle: FolderStyle
 
     var shown = false
     var page: Int? = 0
@@ -61,7 +127,7 @@ final class PopupModel {
     /// so an observable source keeps the popup current.
     init(
         load: @escaping () -> Folder?, anchor: CGRect, screen: CGRect, visible: CGRect,
-        edge: DockEdge, actions: Actions
+        edge: DockEdge?, actions: Actions
     ) {
         self.load = load
         self.anchor = anchor
@@ -69,12 +135,41 @@ final class PopupModel {
         self.visible = visible
         self.edge = edge
         self.actions = actions
+        inWindow = false
+        firstStyle = load()?.style ?? FolderStyle()
+        room = Self.room(anchor: anchor, visible: visible, edge: edge)
+    }
+
+    /// Part of a window. Points are then measured from the popup's own top-left corner.
+    init(load: @escaping () -> Folder?, actions: Actions) {
+        self.load = load
+        self.actions = actions
+        (anchor, screen, visible) = (.zero, .zero, .zero)
+        edge = nil
+        inWindow = true
+        shown = true
+        firstStyle = load()?.style ?? FolderStyle()
+        room = nil
+    }
+
+    /// How big the popup can be without covering the icon.
+    private static func room(anchor: CGRect, visible: CGRect, edge: DockEdge?) -> CGSize {
+        // The gaps `PopupPlacement` keeps on both sides.
+        var room = visible.insetBy(dx: 6, dy: 6).size
+        switch edge {
+        case nil: break
+        case .bottom: room.height = visible.maxY - anchor.maxY - 12 - PopupLayout.tail
+        case .top: room.height = anchor.minY - visible.minY - 12 - PopupLayout.tail
+        case .left: room.width = visible.maxX - anchor.maxX - 12 - PopupLayout.tail
+        case .right: room.width = anchor.minX - visible.minX - 12 - PopupLayout.tail
+        }
+        return room
     }
 
     /// Keeps the popup on its icon while the Dock magnifies, slides or reorders. Holds still while
     /// the pointer is busy inside it.
     func follow(icon: CGRect) {
-        guard drag == nil, pressStart == nil else { return }
+        guard let edge, drag == nil, pressStart == nil else { return }
         let next = PopupPlacement.follow(anchor, icon: icon, screen: screen, edge: edge)
         if next != anchor { anchor = next }
     }
@@ -83,8 +178,10 @@ final class PopupModel {
 
     var name: String { load()?.name ?? "" }
     var apps: [AppRef] { load()?.apps ?? [] }
-    var pages: Int { max(1, (apps.count + Self.perPage - 1) / Self.perPage) }
-    private var rows: Int { apps.count > 2 ? 2 : 1 }
+    var style: FolderStyle { load()?.style ?? firstStyle }
+    var layout: PopupLayout { PopupLayout(style, room: room) }
+    var pages: Int { layout.pages(apps.count) }
+    var isEmpty: Bool { load()?.apps.isEmpty == true }
 
     /// Where the app sits now, counting the drag in progress.
     func slot(of app: AppRef) -> Int {
@@ -98,10 +195,11 @@ final class PopupModel {
 
     /// The app's icon, or nil when the app is gone.
     func icon(of app: AppRef) -> NSImage? {
-        if let icon = icons[app] { return icon }
+        let size = layout.icon
+        if let icon = icons[app], icon.size.width == size { return icon }
         guard let url = app.resolvedURL() else { return nil }
         let icon = NSWorkspace.shared.icon(forFile: url.path)
-        icon.size = NSSize(width: Self.icon, height: Self.icon)
+        icon.size = NSSize(width: size, height: size)
         icons[app] = icon
         return icon
     }
@@ -110,13 +208,19 @@ final class PopupModel {
 
     /// The popup including its pointer.
     var frame: CGRect {
-        let footer: CGFloat = (pages > 1 ? 24 : 10) + (error == nil ? 0 : 36)
-        var size = CGSize(
-            width: Self.width, height: Self.header + CGFloat(rows) * Self.cell.height + footer)
+        var size = layout.size(apps: apps.count)
+        if error != nil { size.height += 36 }
+        if inWindow { return CGRect(origin: .zero, size: size) }
+        guard let edge else {
+            return CGRect(
+                x: visible.midX - size.width / 2 - screen.minX,
+                y: screen.maxY - visible.midY - size.height / 2,
+                width: size.width, height: size.height)
+        }
         if edge == .bottom || edge == .top {
-            size.height += Self.tail
+            size.height += PopupLayout.tail
         } else {
-            size.width += Self.tail
+            size.width += PopupLayout.tail
         }
         let origin = PopupPlacement.origin(
             anchor: anchor, popup: size, screen: visible, edge: edge)
@@ -129,14 +233,15 @@ final class PopupModel {
     var body: CGRect {
         var body = frame
         switch edge {
-        case .bottom: body.size.height -= Self.tail
+        case nil: break
+        case .bottom: body.size.height -= PopupLayout.tail
         case .left:
-            body.origin.x += Self.tail
-            body.size.width -= Self.tail
-        case .right: body.size.width -= Self.tail
+            body.origin.x += PopupLayout.tail
+            body.size.width -= PopupLayout.tail
+        case .right: body.size.width -= PopupLayout.tail
         case .top:
-            body.origin.y += Self.tail
-            body.size.height -= Self.tail
+            body.origin.y += PopupLayout.tail
+            body.size.height -= PopupLayout.tail
         }
         return body
     }
@@ -144,25 +249,17 @@ final class PopupModel {
     /// The middle of the Dock icon.
     var anchorPoint: CGPoint { CGPoint(x: anchor.midX - screen.minX, y: screen.maxY - anchor.midY) }
 
-    /// Middle of a slot's icon, measured from the top-left of the first page.
-    static func iconCenter(_ slot: Int) -> CGPoint {
-        let onPage = slot % perPage
-        return CGPoint(
-            x: CGFloat(slot / perPage) * width + inset + (CGFloat(onPage % 2) + 0.5) * cell.width,
-            y: CGFloat(onPage / 2) * cell.height + 4 + icon / 2)
-    }
-
     private func screenCenter(_ slot: Int) -> CGPoint {
-        let center = Self.iconCenter(slot)
+        let center = layout.iconCenter(slot)
         return CGPoint(
-            x: body.minX + center.x - CGFloat(page ?? 0) * Self.width,
-            y: body.minY + Self.header + center.y)
+            x: body.minX + center.x - CGFloat(page ?? 0) * layout.width,
+            y: body.minY + PopupLayout.header + center.y)
     }
 
     private func slot(at point: CGPoint) -> Int {
-        let column = point.x < body.midX ? 0 : 1
-        let row = point.y < body.minY + Self.header + Self.cell.height ? 0 : 1
-        return min((page ?? 0) * Self.perPage + row * 2 + column, apps.count - 1)
+        let onPage = layout.slot(
+            at: CGPoint(x: point.x - body.minX, y: point.y - body.minY - PopupLayout.header))
+        return min((page ?? 0) * layout.perPage + onPage, apps.count - 1)
     }
 
     // MARK: Click, hold and drag
@@ -173,6 +270,13 @@ final class PopupModel {
         actions.close()
     }
 
+    func openAll() {
+        guard commitName() else { return }
+        // First, or the popup would cover the question whether to open that many.
+        actions.close()
+        actions.openAll?()
+    }
+
     func pressMoved(_ app: AppRef, from start: CGPoint, to point: CGPoint) {
         if pressStart != start {
             finishDrop()
@@ -181,11 +285,11 @@ final class PopupModel {
             holdTask?.cancel()
             holdTask = Task {
                 try? await Task.sleep(for: .milliseconds(500))
-                if !Task.isCancelled, commitName() { editing = true }
+                if !Task.isCancelled, !inWindow, commitName() { editing = true }
             }
         }
         let moved = hypot(point.x - start.x, point.y - start.y) > 5
-        guard editing else {
+        guard editing || inWindow else {
             if moved { holdTask?.cancel() }
             return
         }
@@ -260,9 +364,12 @@ final class PopupModel {
 
     func remove(_ app: AppRef) {
         attempt("Couldn’t remove \(app.name).") { try actions.remove(app) }
-        page = min(page ?? 0, pages - 1)
+        clampPage()
         if load() == nil { actions.close() }
     }
+
+    /// Back to the last page when there are fewer than before.
+    func clampPage() { page = min(page ?? 0, pages - 1) }
 
     func startNaming() {
         draft = name

@@ -79,7 +79,8 @@ final class PopupController {
     }
 
     /// Opens the folder, or closes it when it is already open. Points at the folder's Dock icon,
-    /// or hangs from `menuBarItem` when opened there.
+    /// or hangs from `menuBarItem` when opened there. A folder that is not in the Dock opens in the
+    /// middle of the screen with the pointer.
     func show(_ id: UUID, naming: Bool, menuBarItem: CGRect? = nil) {
         if open?.id == id { return dismiss() }
         // A click on the open folder's icon closes the popup on mouse down, before the folder app
@@ -90,21 +91,28 @@ final class PopupController {
         close()
         guard let folder = coordinator.folder(id) else { return }
 
-        let edge = menuBarItem == nil ? DockInspector.edge : .top
         icon = DockInspector.Tracker()
         let live = menuBarItem == nil ? icon.frame(of: session.tile(of: folder)) : menuBarItem
-        guard let screen = Self.screen(nearest: live ?? CGRect(origin: lastClick, size: .zero))
+        // Without permission no icon can be found, so the Dock's own list decides.
+        let inDock = menuBarItem == nil && (live != nil || coordinator.isInDock(folder))
+        let edge: DockEdge? = menuBarItem != nil ? .top : inDock ? DockInspector.edge : nil
+        let point = inDock ? lastClick : NSEvent.mouseLocation
+        guard let screen = Self.screen(nearest: live ?? CGRect(origin: point, size: .zero))
         else { return }
-        let anchor =
-            menuBarItem
-            ?? live.map {
-                PopupPlacement.follow(nil, icon: $0, screen: screen.frame, edge: edge)
-            }
-            ?? PopupPlacement.guess(
-                at: lastClick, tile: DockInspector.tileSize, screen: screen.frame, edge: edge)
         // Without the room the Dock takes: whether it hides changes while the popup is open.
         var visible = screen.frame
         visible.size.height = screen.visibleFrame.maxY - visible.minY
+        let anchor =
+            if let menuBarItem {
+                menuBarItem
+            } else if let edge {
+                live.map { PopupPlacement.follow(nil, icon: $0, screen: screen.frame, edge: edge) }
+                    ?? PopupPlacement.guess(
+                        at: lastClick, tile: DockInspector.tileSize, screen: screen.frame,
+                        edge: edge)
+            } else {
+                CGRect(x: visible.midX, y: visible.midY, width: 0, height: 0)
+            }
         let edit = { [session] change in try session.edit(id, change) }
         let model = PopupModel(
             load: { [coordinator] in coordinator.folder(id) },
@@ -123,15 +131,18 @@ final class PopupController {
                 move: { [coordinator] from, to in
                     try edit { try coordinator.move(in: id, from: from, to: to) }
                 },
-                close: { [weak self] in self?.close() }))
+                close: { [weak self] in self?.close() },
+                openAll: { [coordinator] in
+                    if let folder = coordinator.folder(id) { AppLauncher.openAll(folder) }
+                }))
 
         let panel = PopupPanel(model: model, screen: screen)
         panel.title = folder.name
         open = Open(id: id, model: model, panel: panel)
-        session.popupOpened(inDock: menuBarItem == nil)
+        session.popupOpened(inDock: inDock)
         panel.makeKeyAndOrderFront(nil)
         watchClicks()
-        if menuBarItem == nil {
+        if inDock {
             link = panel.displayLink(target: self, selector: #selector(followIcon))
             link?.add(to: .main, forMode: .common)
         }
