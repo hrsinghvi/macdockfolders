@@ -386,7 +386,6 @@ private struct SwitcherView: View {
                 .accessibilityAddTraits(index == switcher.selection ? .isSelected : [])
             }
         }
-        // One highlight that glides from app to app.
         .background(alignment: .leading) {
             RoundedRectangle(cornerRadius: layout.icon * 0.26, style: .continuous)
                 .fill(Color.gray.opacity(0.7))
@@ -394,7 +393,6 @@ private struct SwitcherView: View {
                 .padding(layout.icon * 0.025)
                 .frame(width: layout.icon, height: layout.icon)
                 .offset(x: CGFloat(switcher.selection) * layout.icon)
-                .animation(reduceMotion ? nil : .snappy(duration: 0.14), value: switcher.selection)
         }
         .frame(width: layout.size.width, height: layout.size.height)
         .background(
