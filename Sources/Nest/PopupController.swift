@@ -13,6 +13,9 @@ final class PopupController {
     private let coordinator: Coordinator
     private let session: DockSession
     private var open: Open?
+    /// On its way back into its icon, until `hiding` takes it off the screen.
+    private var closing: Open?
+    private var hiding: Task<Void, Never>?
     private var monitors: [Any] = []
     /// The folder whose own Dock icon was just clicked to close it, and when.
     private var closedByIcon: (id: UUID, at: Date)?
@@ -88,6 +91,18 @@ final class PopupController {
         let closed = closedByIcon
         closedByIcon = nil
         if !naming, let closed, closed.id == id, closed.at.timeIntervalSinceNow > -2 { return }
+        // Still on its way back into the same icon: turn around instead of starting over.
+        if let closing, closing.id == id, !naming, coordinator.folder(id) != nil,
+            (closing.model.edge == .top) == (menuBarItem != nil)
+        {
+            hiding?.cancel()
+            self.closing = nil
+            open = closing
+            closing.panel.ignoresMouseEvents = false
+            present(closing)
+            closing.model.reopen()
+            return
+        }
         close()
         guard let folder = coordinator.folder(id) else { return }
 
@@ -155,18 +170,23 @@ final class PopupController {
 
         let panel = PopupPanel(model: model, screen: screen)
         panel.title = folder.name
-        open = Open(id: id, model: model, panel: panel)
-        session.popupOpened()
-        panel.makeKeyAndOrderFront(nil)
-        watchClicks()
-        if inDock {
-            link = panel.displayLink(target: self, selector: #selector(followIcon))
-            link?.add(to: .main, forMode: .common)
-        }
+        let open = Open(id: id, model: model, panel: panel)
+        self.open = open
+        present(open)
         // One turn later, so the hidden state is on screen for the spring to start from.
         DispatchQueue.main.async {
             model.shown = true
             if naming { model.startNaming() }
+        }
+    }
+
+    private func present(_ open: Open) {
+        session.popupOpened()
+        open.panel.makeKeyAndOrderFront(nil)
+        watchClicks()
+        if let edge = open.model.edge, edge != .top {
+            link = open.panel.displayLink(target: self, selector: #selector(followIcon))
+            link?.add(to: .main, forMode: .common)
         }
     }
 
@@ -182,9 +202,12 @@ final class PopupController {
         open.model.shown = false
         session.popupClosed()
         open.panel.ignoresMouseEvents = true
-        Task {
-            try? await Task.sleep(for: .milliseconds(170))
+        closing = open
+        hiding = Task {
+            try? await Task.sleep(for: .seconds(PopupView.closing + 0.04))
+            guard !Task.isCancelled else { return }
             open.panel.orderOut(nil)
+            if closing?.panel === open.panel { closing = nil }
         }
     }
 

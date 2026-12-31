@@ -230,3 +230,15 @@ func draggingInAWindowReorders(style: FolderStyle) {
     #expect(view.covers(try press(150, 150)))
     #expect(!view.covers(try press(150, 250)))
 }
+
+@MainActor @Test func contentsStayWhileADissolvedFolderCloses() throws {
+    let box = Box(2)
+    let model = PopupModel(load: { box.folder }, actions: box.actions)
+    let gone = try #require(model.apps.first)
+    var actions = box.actions
+    actions.remove = { _ in box.folder = nil }
+    let closing = PopupModel(load: { box.folder }, actions: actions)
+    let kept = try #require(model.apps.last)
+    closing.remove(gone)
+    #expect(closing.name == "Work" && closing.apps == [kept])
+}

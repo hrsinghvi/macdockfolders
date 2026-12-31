@@ -15,6 +15,13 @@ struct PopupView: View {
             Color.clear.allowsHitTesting(false)
             popup
             if let drag = model.drag { dragged(drag) }
+            if let app = model.launching, !reduceMotion {
+                icon(app)
+                    .modifier(Launch())
+                    .position(model.launchPoint)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .coordinateSpace(.named("popup"))
         .ignoresSafeArea()
@@ -68,19 +75,24 @@ struct PopupView: View {
                 Button("Open All") { model.openAll() }
             }
         }
-        .scaleEffect(model.shown || reduceMotion ? 1 : 0.3, anchor: origin(in: frame))
-        .opacity(model.shown ? 1 : 0)
-        .offset(x: frame.minX, y: frame.minY)
+        // Fades at the icon's end of the way, so it is seen to come out of the icon and go back in.
+        .animation(model.shown || reduceMotion ? .easeOut(duration: 0.1) : Self.fadeAway) {
+            $0.opacity(model.shown ? 1 : 0)
+        }
         .animation(
-            reduceMotion
-                ? .easeOut(duration: 0.15)
-                : model.shown
-                    ? .spring(duration: 0.2, bounce: 0.15) : .smooth(duration: 0.13),
-            value: model.shown
-        )
+            model.shown ? .spring(duration: 0.26, bounce: 0.16) : .smooth(duration: Self.closing)
+        ) {
+            $0.scaleEffect(
+                model.shown || reduceMotion ? 1 : model.closedScale, anchor: origin(in: frame))
+        }
+        .offset(x: frame.minX, y: frame.minY)
         .animation(motion, value: model.apps)
         .animation(motion, value: model.error)
     }
+
+    /// How long closing takes, in seconds.
+    static let closing = 0.24
+    private static let fadeAway = Animation.easeIn(duration: 0.1).delay(0.1)
 
     private var motion: Animation? { reduceMotion ? nil : .snappy(duration: 0.28) }
 
@@ -217,7 +229,10 @@ struct PopupView: View {
         }
         .contextMenu { Button("Remove from Folder") { model.remove(app) } }
         .modifier(Wiggle(active: model.editing && !reduceMotion, seed: slot))
-        .opacity(model.drag?.app == app ? 0 : missing ? 0.5 : 1)
+        .opacity(
+            model.drag?.app == app || model.launching == app && !reduceMotion
+                ? 0 : missing ? 0.5 : 1
+        )
         .help(app.name)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(missing ? "\(app.name), not installed" : app.name)
@@ -287,6 +302,18 @@ struct PopupView: View {
                 try? await Task.sleep(for: .milliseconds(reduceMotion ? 0 : 280))
                 if !Task.isCancelled { model.finishDrop() }
             }
+    }
+}
+
+/// The icon of an app that is being opened comes toward the user and dissolves.
+private struct Launch: ViewModifier {
+    @State private var gone = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(gone ? 1.7 : 1)
+            .opacity(gone ? 0 : 1)
+            .onAppear { withAnimation(.easeOut(duration: PopupView.closing)) { gone = true } }
     }
 }
 

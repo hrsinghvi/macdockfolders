@@ -34,9 +34,10 @@ final class AppSwitcher {
         }
     }
 
+    /// Kept after closing, for the moment the row takes to fade.
     private(set) var apps: [NSRunningApplication] = []
     private(set) var selection = 0
-    var isOpen: Bool { !apps.isEmpty }
+    private(set) var isOpen = false
 
     /// Most recently used first.
     @ObservationIgnored private var recent: [pid_t]
@@ -47,6 +48,7 @@ final class AppSwitcher {
     @ObservationIgnored private var handler: EventHandlerRef?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var panel: NSPanel?
+    @ObservationIgnored private var fading: NSPanel?
     @ObservationIgnored private var openedAt = Date.distantPast
     @ObservationIgnored private var pointer = CGPoint.zero
 
@@ -155,7 +157,6 @@ final class AppSwitcher {
         guard !left.isEmpty else { return close() }
         selection = min(selection, left.count - 1)
         apps = left
-        layOut()
     }
 
     private func open(backwards: Bool) {
@@ -164,7 +165,9 @@ final class AppSwitcher {
         apps = list().enumerated()
             .map { (recent.firstIndex(of: $1.processIdentifier) ?? .max, $0, $1) }
             .sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map(\.2)
-        guard isOpen else { return }
+        guard !apps.isEmpty else { return }
+        isOpen = true
+        fading?.orderOut(nil)
         // The first one is where the user already is, unless that app isn't listed.
         let next = apps.firstIndex { $0.processIdentifier != front } ?? 0
         selection = backwards ? apps.count - 1 : next
@@ -187,15 +190,15 @@ final class AppSwitcher {
         if panel == nil, openedAt.timeIntervalSinceNow < -0.12 { showPanel() }
         // Only when it moves: a resting pointer must not undo what Tab chose.
         let now = NSEvent.mouseLocation
-        if now != pointer, let panel {
+        if now != pointer, panel != nil {
             pointer = now
-            let layout = SwitcherLayout(count: apps.count, screen: screenWidth)
-            if let index = layout.index(at: now, in: panel.frame) { select(index) }
+            let layout = SwitcherLayout(count: apps.count, screen: screen.width)
+            if let index = layout.index(at: now, in: layout.frame(in: screen)) { select(index) }
         }
     }
 
     func choose(_ index: Int) {
-        guard apps.indices.contains(index) else { return close() }
+        guard isOpen, apps.indices.contains(index) else { return close() }
         let app = apps[index]
         close()
         if !app.isTerminated { onSwitch(app) }
@@ -205,9 +208,17 @@ final class AppSwitcher {
         timer?.invalidate()
         timer = nil
         for key in Key.allCases where !key.opens { register(key, false) }
-        panel?.orderOut(nil)
-        panel = nil
-        apps = []
+        isOpen = false
+        guard let panel else { return }
+        self.panel = nil
+        fading = panel
+        panel.ignoresMouseEvents = true
+        NSAnimationContext.runAnimationGroup {
+            $0.duration = 0.14
+            panel.animator().alphaValue = 0
+        } completionHandler: {
+            MainActor.assumeIsolated { panel.orderOut(nil) }
+        }
     }
 
     // MARK: Order
@@ -265,15 +276,6 @@ final class AppSwitcher {
     }
 
     @ObservationIgnored private var screen = CGRect.zero
-    fileprivate var screenWidth: CGFloat { screen.width }
-
-    private func layOut() {
-        let size = SwitcherLayout(count: apps.count, screen: screenWidth).size
-        panel?.setFrame(
-            CGRect(
-                x: screen.midX - size.width / 2, y: screen.midY - size.height / 2,
-                width: size.width, height: size.height), display: true)
-    }
 
     private func showPanel() {
         let mouse = NSEvent.mouseLocation
@@ -294,12 +296,18 @@ final class AppSwitcher {
         panel.animationBehavior = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         self.screen = screen.frame
-        let host = FirstClickView(rootView: SwitcherView(switcher: self))
-        // `layOut` sizes the panel.
+        let host = FirstClickView(
+            rootView: SwitcherView(switcher: self, screen: screen.frame.width))
         host.sizingOptions = []
         panel.contentView = host
+        // As wide as the screen, so that the row can shrink smoothly when an app is quit. Clicks
+        // beside it go through.
+        let height = SwitcherLayout.tallest
+        panel.setFrame(
+            CGRect(
+                x: screen.frame.minX, y: screen.frame.midY - height / 2,
+                width: screen.frame.width, height: height), display: true)
         self.panel = panel
-        layOut()
         panel.orderFrontRegardless()
     }
 }
@@ -312,6 +320,8 @@ private final class FirstClickView<Content: View>: NSHostingView<Content> {
 /// Shrinks to fit the screen.
 struct SwitcherLayout {
     static let padding: CGFloat = 20
+    /// Room for the biggest row, and for it to bounce a little.
+    static let tallest: CGFloat = 200
     let count: Int
     let icon: CGFloat
 
@@ -325,6 +335,13 @@ struct SwitcherLayout {
             width: icon * CGFloat(count) + 2 * Self.padding, height: icon + 2 * Self.padding)
     }
 
+    /// In the middle of the screen.
+    func frame(in screen: CGRect) -> CGRect {
+        CGRect(
+            x: screen.midX - size.width / 2, y: screen.midY - size.height / 2,
+            width: size.width, height: size.height)
+    }
+
     func index(at point: CGPoint, in frame: CGRect) -> Int? {
         let index = Int(((point.x - frame.minX - Self.padding) / icon).rounded(.down))
         return frame.contains(point) && (0..<count).contains(index) ? index : nil
@@ -333,11 +350,15 @@ struct SwitcherLayout {
 
 private struct SwitcherView: View {
     let switcher: AppSwitcher
+    let screen: CGFloat
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        let layout = SwitcherLayout(count: switcher.apps.count, screen: switcher.screenWidth)
+        let layout = SwitcherLayout(count: switcher.apps.count, screen: screen)
         let shape = RoundedRectangle(cornerRadius: layout.icon * 0.26 + 14, style: .continuous)
+        let motion: Animation? = reduceMotion ? nil : .snappy(duration: 0.22)
         HStack(spacing: 0) {
             ForEach(Array(switcher.apps.enumerated()), id: \.element.processIdentifier) {
                 index, app in
@@ -347,20 +368,23 @@ private struct SwitcherView: View {
                     Image(nsImage: app.icon ?? NSWorkspace.shared.icon(for: .application))
                         .resizable()
                         .frame(width: layout.icon, height: layout.icon)
-                        // App icons have a clear margin of about a tenth; this shows around it.
-                        .background {
-                            RoundedRectangle(
-                                cornerRadius: layout.icon * 0.26, style: .continuous
-                            )
-                            .fill(Color.gray.opacity(index == switcher.selection ? 0.7 : 0))
-                            .padding(layout.icon * 0.025)
-                        }
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                .transition(.scale(scale: 0.5).combined(with: .opacity))
                 .accessibilityLabel(app.localizedName ?? "")
                 .accessibilityAddTraits(index == switcher.selection ? .isSelected : [])
             }
+        }
+        // One highlight that glides from app to app.
+        .background(alignment: .leading) {
+            RoundedRectangle(cornerRadius: layout.icon * 0.26, style: .continuous)
+                .fill(Color.gray.opacity(0.7))
+                // App icons have a clear margin of about a tenth; this shows around the icon.
+                .padding(layout.icon * 0.025)
+                .frame(width: layout.icon, height: layout.icon)
+                .offset(x: CGFloat(switcher.selection) * layout.icon)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.14), value: switcher.selection)
         }
         .frame(width: layout.size.width, height: layout.size.height)
         .background(
@@ -376,5 +400,11 @@ private struct SwitcherView: View {
             )
             .allowsHitTesting(false)
         }
+        .animation(motion, value: switcher.apps)
+        .scaleEffect(shown || reduceMotion ? 1 : 0.92)
+        .opacity(shown ? 1 : 0)
+        .animation(.snappy(duration: 0.16), value: shown)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { shown = true }
     }
 }

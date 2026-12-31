@@ -119,9 +119,12 @@ final class PopupModel {
     /// What the Dock leaves for the popup.
     private let room: CGSize?
     /// For the moment it takes to close once the folder is gone.
-    private let firstStyle: FolderStyle
+    private var last: Folder?
 
     var shown = false
+    /// The app that was just opened, and where its icon was.
+    private(set) var launching: AppRef?
+    private(set) var launchPoint = CGPoint.zero
     var page: Int? = 0
     var editing = false
     var naming = false
@@ -150,7 +153,7 @@ final class PopupModel {
         self.edge = edge
         self.actions = actions
         inWindow = false
-        firstStyle = load()?.style ?? FolderStyle()
+        last = load()
         room = Self.room(anchor: anchor, visible: visible, edge: edge)
     }
 
@@ -162,7 +165,7 @@ final class PopupModel {
         edge = nil
         inWindow = true
         shown = true
-        firstStyle = load()?.style ?? FolderStyle()
+        last = load()
         room = nil
     }
 
@@ -190,14 +193,15 @@ final class PopupModel {
 
     // MARK: Contents
 
-    var name: String { load()?.name ?? "" }
+    private var folder: Folder? { load() ?? last }
+    var name: String { folder?.name ?? "" }
     /// Without an app that is being dragged somewhere else.
     var apps: [AppRef] {
         guard let drag, drag.handedOver, drag.outside else { return allApps }
         return allApps.filter { $0 != drag.app }
     }
-    private var allApps: [AppRef] { load()?.apps ?? [] }
-    var style: FolderStyle { load()?.style ?? firstStyle }
+    private var allApps: [AppRef] { folder?.apps ?? [] }
+    var style: FolderStyle { folder?.style ?? FolderStyle() }
     var layout: PopupLayout { PopupLayout(style, room: room) }
     var pages: Int { layout.pages(apps.count) }
     var isEmpty: Bool { load()?.apps.isEmpty == true }
@@ -267,6 +271,11 @@ final class PopupModel {
         return body
     }
 
+    /// How small the popup gets when closed: as small as the icon it goes into.
+    var closedScale: CGFloat {
+        edge == nil ? 0.85 : max(0.1, min(anchor.width, anchor.height) / max(frame.width, 1))
+    }
+
     /// The middle of the Dock icon.
     var anchorPoint: CGPoint { CGPoint(x: anchor.midX - screen.minX, y: screen.maxY - anchor.midY) }
 
@@ -288,7 +297,16 @@ final class PopupModel {
     func launch(_ app: AppRef) {
         guard !editing, drag == nil, commitName(), let url = app.resolvedURL() else { return }
         actions.launch(url)
+        launchPoint = screenCenter(slot(of: app))
+        launching = app
         actions.close()
+    }
+
+    /// Opened again before it was quite closed.
+    func reopen() {
+        launching = nil
+        editing = false
+        shown = true
     }
 
     func openAll() {
@@ -373,6 +391,7 @@ final class PopupModel {
 
     /// Hands the icon over to a drag that the Dock takes part in.
     private func leave() {
+        last = load()
         guard let app = drag?.app,
             actions.dragOut?(
                 app, { [weak self] in self?.carry(to: $0) }, { [weak self] in self?.land($0) })
@@ -412,6 +431,7 @@ final class PopupModel {
         turn(0)
         // With the button still down, Esc ended the drag.
         let cancelled = NSEvent.pressedMouseButtons != 0
+        if load() == nil, let app = drag?.app { last?.apps.removeAll { $0 == app } }
         if let app = drag?.app, let home = allApps.firstIndex(of: app), !inWindow {
             if cancelled { drag?.target = home }
             drag?.handedOver = false
@@ -446,6 +466,8 @@ final class PopupModel {
     // MARK: Changes
 
     func remove(_ app: AppRef) {
+        last = load()
+        last?.apps.removeAll { $0 == app }
         attempt("Couldn’t remove \(app.name).") { try actions.remove(app) }
         clampPage()
         if load() == nil { actions.close() }
