@@ -248,6 +248,30 @@ private func app(_ name: String) -> URL { URL(filePath: "/System/Applications/\(
     #expect(box.nest.folder(id)?.style.grid == 4)
 }
 
+/// Saving runs the run loop while the folder app is built, so the window is drawn meanwhile.
+@MainActor @Test func newLookAndNameStayWhileTheyAreSaved() throws {
+    let box = try Sandbox()
+    let (window, id, _) = try makeWindow(box)
+    try box.nest.add([app("Mail"), app("Notes")], to: id)
+    let tint = Tint.presets[0].tint
+    window.setStyle(\.tint, to: tint, of: id)
+    window.typeName("Work", of: id)
+    var tints: [Tint?] = []
+    var names: [String] = []
+    let timer = Timer(timeInterval: 0.001, repeats: true) { _ in
+        MainActor.assumeIsolated {
+            tints.append(window.folder?.style.tint)
+            names.append(window.name)
+        }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    window.flush()
+    timer.invalidate()
+    #expect(!tints.isEmpty && tints.allSatisfy { $0 == tint })
+    #expect(names.allSatisfy { $0 == "Work" })
+    #expect(box.nest.folder(id)?.style.tint == tint && box.nest.folder(id)?.name == "Work")
+}
+
 @MainActor @Test func switchingFoldersSavesTheOneBefore() throws {
     let box = try Sandbox()
     let (window, one, two) = try makeWindow(box)

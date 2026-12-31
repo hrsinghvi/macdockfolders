@@ -253,6 +253,8 @@ final class Coordinator {
         _ id: UUID, since before: Folder, removing: [URL] = [], inserting: [URL] = []
     ) throws {
         guard let after = store.folders.first(where: { $0.id == id }) else { return }
+        // Before building, which runs the run loop: windows would be drawn with the old folder.
+        folders = store.folders
         let stub = appURL(after)
         let iconChanged = !after.hasSameIcon(as: before) || before.apps.isEmpty
         if iconChanged { try stubs.build(after) }
