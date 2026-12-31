@@ -33,8 +33,10 @@ enum AppLauncher {
             let activate = key("_kLSOpenOptionActivateKey")
         else { return false }
         let options = [hidden: true, activate: true] as CFDictionary
-        unsafeBitCast(symbol, to: Open.self)([] as CFArray, app as CFURL, options) { _, _, error in
-            if error != nil { openNormally(app) }
+        unsafeBitCast(symbol, to: Open.self)([] as CFArray, app as CFURL, options) { _, _, _ in
+            // Again either way: a background app starts behind the other windows, and opening it once
+            // more brings it to the front.
+            openNormally(app)
         }
         return true
     }
