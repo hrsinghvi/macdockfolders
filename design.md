@@ -55,7 +55,7 @@ Failure even if it "works": popup feels unlike Apple's; a user loses their Dock 
 - **Settings window:** menu bar icon on/off, launch at login, version, check for updates, list of folders, "Restore my Dock", customization.
 - **Menu bar item (toggleable):** folders list (click to open, drag to the Dock to pin or move), new folder, settings, quit.
 - With the menu bar icon off, opening Nest.app again shows Settings.
-- Customization candidates (later): tint, grid size, popup size, animation speed.
+- Customization: see the plan for the Nest window below.
 
 ## Architecture
 | Unit | Job |
@@ -85,6 +85,41 @@ Recorded on macOS 27.0.1 with magnification and auto-hide on.
 
 ## Updates and release
 Check the GitHub Releases API and open the download page (no auto-updater). Ship a zip on GitHub Releases, signed with one stable self-signed certificate so the Accessibility permission survives updates. License: MIT (builder's call).
+
+## Plan: the Nest window (v0.2)
+Chosen by the user on 2026-12-30: sidebar + preview + options, preset tints plus a custom color, and every option below.
+
+**Window.** Folders in a sidebar with "+ New Folder" and "Suggested". In the middle, a live preview of the Dock icon and the popup; it uses the popup's own view, so it can't look different from the real one. Options in an inspector on the right. Today's settings move to a separate Settings window (Command-comma). Opening Nest shows this window.
+
+**Per folder** (`Folder.style`, optional in `folders.json` so existing folders keep loading):
+
+| Option | Choices | Default |
+| --- | --- | --- |
+| Name | text | Folder |
+| Tint | none, 8 presets, custom color | none |
+| Glass strength | clear to frosted | as today |
+| Icon | mini app icons, emoji, SF Symbol | mini app icons |
+| Popup grid | 2x2, 3x3, 4x4 | 2x2 |
+| Popup icons | small, medium, large; names on or off | medium, on |
+| Keep in Dock | on, off | on |
+| Hide open apps | on, off | off, or the value of today's global setting, which this replaces |
+| Shortcut | recorded key combination | none |
+
+**Apps.** Add from a searchable list of installed apps or by dropping them on the preview; drag to reorder; remove. "Open All" sits in the window and in the popup's context menu, and asks first above 8 apps.
+
+**Dock.** Drag a folder from the sidebar or the preview into the Dock (reuses `MenuDrag`). Changes that alter the Dock icon go through `DockSession`, so the Dock restarts once, after the window is done with, not on every color change.
+
+**Suggested folders.** Groups the pinned apps by the category in each app's `Info.plist` (`LSApplicationCategoryType`), on this Mac only. Nothing changes until the user accepts a suggestion.
+
+**Shortcut.** `RegisterEventHotKey`: macOS reports only the chosen combination, so Nest still never sees typing.
+
+**Rules.** A folder made in the window may start empty but needs an app before it can go in the Dock. Taking apps out in the window never deletes the folder; in the popup it still dissolves at one app.
+
+**Order.** Each step is usable and pushed by itself.
+1. `Folder.style` and its migration; tint, strength, icon style, grid, sizes in `FolderIcon` and the popup. Tests for old files.
+2. The window: sidebar, preview, inspector, new folder, app list, reorder.
+3. Keep in Dock, dragging into the Dock, hide open apps per folder, Open All.
+4. Shortcuts and suggested folders.
 
 ## Later
 Notification badges, auto-organize by category.
