@@ -204,9 +204,11 @@ struct PopupView: View {
             }
             .frame(width: model.layout.cell.width - 8)
             .overlay(alignment: .bottom) {
-                // As under open apps in the Dock.
-                Circle().fill(.primary.opacity(0.8))
-                    .frame(width: 5, height: 5)
+                // As under open apps in the Dock. Text, because glass dims shapes.
+                Text(verbatim: "●")
+                    .font(.system(size: 7))
+                    .fixedSize()
+                    .frame(height: 5)
                     .offset(y: 8)
                     .opacity(isOpen ? 1 : 0)
             }
