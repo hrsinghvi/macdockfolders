@@ -4,8 +4,10 @@
 - **Accessibility** (called Device Control and Data Access in macOS 27.0, System & App Protection Override in 27.3): to find which Dock icon is under the pointer, to pick "Remove from Dock" for an app you put in a folder (matched by exact name), and to take left clicks on a Dock icon while Nest covers it with an updated one. It is a powerful permission, so: watch mouse events only, never keyboard; read only the Dock's elements; store nothing about them. Without it, Nest still works using drop-on-folder and the menu bar.
 - Not sandboxed (it must edit Dock settings and write folder apps).
 
+- Folder shortcuts use macOS's hot key registration, which needs no permission: macOS tells Nest when one of the chosen combinations is pressed and nothing else. There is no keyboard event tap or key monitor; Nest never reads typing. While you record a shortcut, the recorder reads keys sent to its own focused field.
+
 ## Data
-Folder list stored locally in `~/Library/Application Support/Nest`. No accounts, analytics or telemetry. The only network call is the update check to GitHub.
+Folder list stored locally in `~/Library/Application Support/Nest`. No accounts, analytics or telemetry. Folder suggestions are worked out on your Mac, from the apps in the Dock and the category each names in its `Info.plist`. The only network call is the update check to GitHub.
 
 ## Protecting the Dock
 - Back up the Dock settings before the first change and keep that original; also back up before each later change.

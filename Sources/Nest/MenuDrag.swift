@@ -2,24 +2,19 @@ import AppKit
 
 /// Lets a row be dragged out of an open menu, which `NSMenu` can't do itself. The menu stays a
 /// normal one: this only watches the mouse button while it is open.
-final class MenuDrag: NSObject, NSDraggingSource {
+final class MenuDrag {
     private let menu: NSMenu
     /// The file a menu row stands for, or nil when it can't be dragged.
     private let file: (NSMenuItem) -> URL?
-    /// Called for a drop right on a Dock icon. The Dock only takes drops between icons.
-    private let onDrop: (_ file: URL, _ icon: URL) -> Void
-    private var dragged: URL?
+    private let drag: DockDrag
     private var timer: Timer?
     private var wasPressed = true
     private var press: (file: URL, at: CGPoint)?
-    /// A drag needs a window to start from, and the menu's own is gone by then.
-    private var origin: NSPanel?
-
     init(
         menu: NSMenu, file: @escaping (NSMenuItem) -> URL?,
         onDrop: @escaping (_ file: URL, _ icon: URL) -> Void
     ) {
-        self.onDrop = onDrop
+        drag = DockDrag(onDrop: onDrop)
         self.menu = menu
         self.file = file
     }
@@ -59,12 +54,25 @@ final class MenuDrag: NSObject, NSDraggingSource {
             // macOS cancels a drag that starts while the menu is still closing.
             Task {
                 try? await Task.sleep(for: .milliseconds(60))
-                drag(press.file)
+                drag.start(press.file)
             }
         }
     }
+}
 
-    private func drag(_ file: URL) {
+/// Drags a folder app as the Dock expects one. The drag starts from a small window of its own, so
+/// it doesn't matter what becomes of the view the press was on.
+final class DockDrag: NSObject, NSDraggingSource {
+    /// Called for a drop right on a Dock icon. The Dock only takes drops between icons.
+    private let onDrop: (_ file: URL, _ icon: URL) -> Void
+    private var dragged: URL?
+    private var origin: NSPanel?
+    /// Held while dragging: the row that began it may be gone before the drop.
+    private var dragging: DockDrag?
+
+    init(onDrop: @escaping (_ file: URL, _ icon: URL) -> Void) { self.onDrop = onDrop }
+
+    func start(_ file: URL) {
         guard NSEvent.pressedMouseButtons == 1 else { return }
         let mouse = NSEvent.mouseLocation
         let size: CGFloat = 64
@@ -92,6 +100,7 @@ final class MenuDrag: NSObject, NSDraggingSource {
         let item = NSDraggingItem(pasteboardWriter: file as NSURL)
         item.setDraggingFrame(view.bounds, contents: NSWorkspace.shared.icon(forFile: file.path))
         dragged = file
+        dragging = self
         view.beginDraggingSession(with: [item], event: event, source: self)
     }
 
@@ -117,5 +126,6 @@ final class MenuDrag: NSObject, NSDraggingSource {
         dragged = nil
         origin?.orderOut(nil)
         origin = nil
+        dragging = nil
     }
 }
