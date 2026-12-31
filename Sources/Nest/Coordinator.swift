@@ -185,14 +185,16 @@ final class Coordinator {
     }
 
     /// The Dock's own entries for these apps. Safari has several paths, so an app that is not
-    /// found by path is looked up by bundle id.
+    /// found by path is looked up by bundle id. An app that is not listed at all is still named:
+    /// the Dock drops an icon from its list during a drag and puts it back shortly after.
     private func pinned(_ apps: [AppRef]) -> [URL] {
         let urls = dockURLs
-        return apps.compactMap { app in
+        return apps.map { app in
             urls.first { $0.path == app.path }
                 ?? urls.first {
                     app.bundleID != nil && Bundle(url: $0)?.bundleIdentifier == app.bundleID
                 }
+                ?? URL(filePath: app.path)
         }
     }
 

@@ -51,6 +51,20 @@ private func app(_ name: String) -> URL { URL(filePath: "/System/Applications/\(
     #expect(box.folderApps == ["Folder.app"])
 }
 
+/// The Dock leaves an icon out of its list while it is dragged, then puts it back.
+@MainActor @Test func draggedAppReturningToTheDockIsStillRemoved() throws {
+    let box = try Sandbox()
+    let all = box.dock.entries
+    box.nest.holdDock()
+    box.dock.entries = all?.dropLast()
+    let id = try box.nest.makeFolder(target: app("Notes"), dragged: app("Music")).id
+    box.dock.entries = Array(all!.dropFirst())
+    try box.nest.add([app("Mail")], to: id)
+    box.dock.entries = all
+    try box.nest.releaseDock()
+    #expect(box.dock.names == ["Folder", "Calendar"])
+}
+
 @MainActor @Test func failedMergeLeavesNothingBehind() throws {
     let box = try Sandbox()
     box.dock.failsToWrite = true

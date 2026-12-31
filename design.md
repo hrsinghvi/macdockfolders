@@ -80,7 +80,8 @@ Recorded on macOS 27.0.1 with magnification and auto-hide on.
 - **Stale icons:** the Dock remembers an icon per entry, so a folder whose icon changed gets a new entry.
 - **Opening speed:** starting a folder app takes about 0.1 s, so with permission Nest opens the popup itself on mouse up and ignores the folder app's request that follows.
 - **Permission name:** Accessibility (macOS 26), Device Control and Data Access (27.0 to 27.2), System & App Protection Override (27.3). Without it, merging is off and the popup opens at the Dock where you last clicked.
-- A running app still shows in the Dock even when it is in a folder; macOS adds it.
+- **Running apps** still show in the Dock even when they are in a folder; macOS adds them, and they go when the app quits. Only a program with a private Apple entitlement can change that for another app (tried on 27.0.1: `lsappinfo setinfo`, `TransformProcessType`, a Dock entry with the app's bundle ID). Other folder apps have the same limit, short of partly disabling System Integrity Protection.
+- **Icons being dragged** are missing from the Dock's saved list until shortly after the drop, so never conclude from the list that an app is not pinned.
 
 ## Updates and release
 Check the GitHub Releases API and open the download page (no auto-updater). Ship a zip on GitHub Releases, signed with one stable self-signed certificate so the Accessibility permission survives updates. License: MIT (builder's call).
