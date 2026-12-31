@@ -123,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             for await folders in Observations({ coordinator.folders }) { hotKeys.update(folders) }
         }
-        switcher = AppSwitcher(list: { AppSwitcher.entries(in: coordinator.folders) })
+        switcher = AppSwitcher(list: { AppSwitcher.openApps(in: coordinator.folders) })
         updateSwitcher()
         if coordinator.folders.isEmpty || !DockInspector.isTrusted || openedByUser(notification) {
             window?.show()

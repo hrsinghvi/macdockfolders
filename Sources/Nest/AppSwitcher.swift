@@ -34,29 +34,15 @@ final class AppSwitcher {
         }
     }
 
-    /// An app, or one of its windows if it has several.
-    struct Entry {
-        let app: NSRunningApplication
-        var window: AppWindow?
-        var isPlaying = false
-
-        var name: String { app.localizedName ?? "" }
-        var title: String? {
-            guard let title = window?.title, !title.isEmpty, title != name else { return nil }
-            return title
-        }
-        var isShowing: Bool { window.map { !$0.isMinimized } == true && !app.isHidden }
-    }
-
-    private(set) var entries: [Entry] = []
+    private(set) var apps: [NSRunningApplication] = []
     private(set) var selection = 0
-    var isOpen: Bool { !entries.isEmpty }
+    var isOpen: Bool { !apps.isEmpty }
 
     /// Most recently used first.
     @ObservationIgnored private var recent: [pid_t]
-    @ObservationIgnored private let list: () -> [Entry]
+    @ObservationIgnored private let list: () -> [NSRunningApplication]
     @ObservationIgnored private let isHeld: (Shortcut) -> Bool
-    @ObservationIgnored private let onSwitch: (Entry) -> Void
+    @ObservationIgnored private let onSwitch: (NSRunningApplication) -> Void
     @ObservationIgnored private var keys: [Key: EventHotKeyRef] = [:]
     @ObservationIgnored private var handler: EventHandlerRef?
     @ObservationIgnored private var timer: Timer?
@@ -66,14 +52,13 @@ final class AppSwitcher {
 
     /// `list` gives what to choose from, `isHeld` whether Command or Option is still down.
     init(
-        list: @escaping () -> [Entry],
+        list: @escaping () -> [NSRunningApplication],
         isHeld: @escaping (Shortcut) -> Bool = {
             CGEventSource.flagsState(.combinedSessionState)
                 .contains($0 == .command ? .maskCommand : .maskAlternate)
         },
-        onSwitch: @escaping (Entry) -> Void = {
-            $0.window?.raise()
-            AppLauncher.bringToFront($0.app)
+        onSwitch: @escaping (NSRunningApplication) -> Void = {
+            AppLauncher.bringToFront($0)
         }
     ) {
         self.list = list
@@ -147,13 +132,13 @@ final class AppSwitcher {
         case .quit: quit()
         case .hide:
             guard isOpen else { return }
-            let app = entries[selection].app
+            let app = apps[selection]
             _ = app.isHidden ? app.unhide() : app.hide()
         }
     }
 
     private func move(_ step: Int) {
-        select((selection + step + entries.count) % entries.count)
+        select((selection + step + apps.count) % apps.count)
     }
 
     private func select(_ index: Int) {
@@ -164,25 +149,25 @@ final class AppSwitcher {
 
     private func quit() {
         guard isOpen else { return }
-        let app = entries[selection].app
+        let app = apps[selection]
         app.terminate()
-        let left = entries.filter { $0.app != app }
+        let left = apps.filter { $0 != app }
         guard !left.isEmpty else { return close() }
         selection = min(selection, left.count - 1)
-        entries = left
+        apps = left
         layOut()
     }
 
     private func open(backwards: Bool) {
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         if let front { use(front) }
-        entries = list().enumerated()
-            .map { (recent.firstIndex(of: $1.app.processIdentifier) ?? .max, $0, $1) }
+        apps = list().enumerated()
+            .map { (recent.firstIndex(of: $1.processIdentifier) ?? .max, $0, $1) }
             .sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map(\.2)
         guard isOpen else { return }
-        // Past the app the user is in, all its windows included.
-        let next = entries.firstIndex { $0.app.processIdentifier != front } ?? 0
-        selection = backwards ? entries.count - 1 : next
+        // The first one is where the user already is, unless that app isn't listed.
+        let next = apps.firstIndex { $0.processIdentifier != front } ?? 0
+        selection = backwards ? apps.count - 1 : next
         pointer = NSEvent.mouseLocation
         openedAt = .now
         for key in Key.allCases where !key.opens { register(key, true) }
@@ -204,16 +189,16 @@ final class AppSwitcher {
         let now = NSEvent.mouseLocation
         if now != pointer, let panel {
             pointer = now
-            let layout = SwitcherLayout(count: entries.count, screen: screenWidth)
+            let layout = SwitcherLayout(count: apps.count, screen: screenWidth)
             if let index = layout.index(at: now, in: panel.frame) { select(index) }
         }
     }
 
     func choose(_ index: Int) {
-        guard entries.indices.contains(index) else { return close() }
-        let entry = entries[index]
+        guard apps.indices.contains(index) else { return close() }
+        let app = apps[index]
         close()
-        if !entry.app.isTerminated { onSwitch(entry) }
+        if !app.isTerminated { onSwitch(app) }
     }
 
     func close() {
@@ -222,7 +207,7 @@ final class AppSwitcher {
         for key in Key.allCases where !key.opens { register(key, false) }
         panel?.orderOut(nil)
         panel = nil
-        entries = []
+        apps = []
     }
 
     // MARK: Order
@@ -268,26 +253,10 @@ final class AppSwitcher {
         }
     }
 
-    /// The above with their windows. An app that doesn't answer in time is shown without.
-    static func entries(in folders: [Folder]) -> [Entry] {
-        let apps = openApps(in: folders)
-        let windows = AppWindow.all(of: apps.map(\.processIdentifier))
-        let playing = AudioOutput.apps()
-        return zip(apps, windows).flatMap { app, windows in
-            let id = app.bundleIdentifier ?? "-"
-            // Browsers play from a helper named after them.
-            let isPlaying = playing.contains { $0 == id || $0.hasPrefix(id + ".") }
-            return (windows.isEmpty ? [nil] : windows.map(Optional.some)).map {
-                Entry(app: app, window: $0, isPlaying: isPlaying)
-            }
-        }
-    }
-
     // MARK: Showing
 
     private func announce() {
-        let entry = entries[selection]
-        let name = [entry.name, entry.title].compactMap(\.self).joined(separator: ", ")
+        guard let name = apps[selection].localizedName else { return }
         NSAccessibility.post(
             element: NSApp as Any, notification: .announcementRequested,
             userInfo: [
@@ -299,7 +268,7 @@ final class AppSwitcher {
     fileprivate var screenWidth: CGFloat { screen.width }
 
     private func layOut() {
-        let size = SwitcherLayout(count: entries.count, screen: screenWidth).size
+        let size = SwitcherLayout(count: apps.count, screen: screenWidth).size
         panel?.setFrame(
             CGRect(
                 x: screen.midX - size.width / 2, y: screen.midY - size.height / 2,
@@ -324,11 +293,12 @@ final class AppSwitcher {
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        // Dark whatever is behind it, as the white names need.
-        panel.appearance = NSAppearance(named: .darkAqua)
-        panel.contentView = FirstClickView(rootView: SwitcherView(switcher: self))
-        self.panel = panel
         self.screen = screen.frame
+        let host = FirstClickView(rootView: SwitcherView(switcher: self))
+        // `layOut` sizes the panel.
+        host.sizingOptions = []
+        panel.contentView = host
+        self.panel = panel
         layOut()
         panel.orderFrontRegardless()
     }
@@ -341,22 +311,22 @@ private final class FirstClickView<Content: View>: NSHostingView<Content> {
 
 /// Shrinks to fit the screen.
 struct SwitcherLayout {
-    static let padding: CGFloat = 24
+    static let padding: CGFloat = 20
     let count: Int
-    let cell: CGFloat
+    let icon: CGFloat
 
     init(count: Int, screen: CGFloat) {
         self.count = count
-        cell = min(104, (screen * 0.94 - 2 * Self.padding) / CGFloat(max(count, 1)))
+        icon = min(128, (screen * 0.94 - 2 * Self.padding) / CGFloat(max(count, 1)))
     }
 
-    var icon: CGFloat { cell * 0.9 }
     var size: CGSize {
-        CGSize(width: cell * CGFloat(count) + 2 * Self.padding, height: icon + 78)
+        CGSize(
+            width: icon * CGFloat(count) + 2 * Self.padding, height: icon + 2 * Self.padding)
     }
 
     func index(at point: CGPoint, in frame: CGRect) -> Int? {
-        let index = Int(((point.x - frame.minX - Self.padding) / cell).rounded(.down))
+        let index = Int(((point.x - frame.minX - Self.padding) / icon).rounded(.down))
         return frame.contains(point) && (0..<count).contains(index) ? index : nil
     }
 }
@@ -366,61 +336,45 @@ private struct SwitcherView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        let layout = SwitcherLayout(count: switcher.entries.count, screen: switcher.screenWidth)
-        let shape = RoundedRectangle(cornerRadius: 40, style: .continuous)
+        let layout = SwitcherLayout(count: switcher.apps.count, screen: switcher.screenWidth)
+        let shape = RoundedRectangle(cornerRadius: layout.icon * 0.26 + 14, style: .continuous)
         HStack(spacing: 0) {
-            ForEach(Array(switcher.entries.enumerated()), id: \.offset) { index, entry in
+            ForEach(Array(switcher.apps.enumerated()), id: \.element.processIdentifier) {
+                index, app in
                 Button {
                     switcher.choose(index)
                 } label: {
-                    EntryView(
-                        entry: entry, isSelected: index == switcher.selection, icon: layout.icon
-                    )
-                    .frame(width: layout.cell)
-                    .contentShape(.rect)
+                    Image(nsImage: app.icon ?? NSWorkspace.shared.icon(for: .application))
+                        .resizable()
+                        .frame(width: layout.icon, height: layout.icon)
+                        // App icons have a clear margin of about a tenth; this shows around it.
+                        .background {
+                            RoundedRectangle(
+                                cornerRadius: layout.icon * 0.26, style: .continuous
+                            )
+                            .fill(Color.accentColor.opacity(index == switcher.selection ? 0.7 : 0))
+                            .padding(layout.icon * 0.025)
+                        }
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(
-                    [entry.name, entry.title].compactMap(\.self).joined(separator: ", ")
-                )
+                .accessibilityLabel(app.localizedName ?? "")
                 .accessibilityAddTraits(index == switcher.selection ? .isSelected : [])
             }
         }
         .frame(width: layout.size.width, height: layout.size.height)
-        .background(Color.black.opacity(reduceTransparency ? 0.9 : 0.3), in: shape)
+        .background(
+            Color(nsColor: .windowBackgroundColor).opacity(reduceTransparency ? 1 : 0), in: shape
+        )
         .glassEffect(.clear, in: shape)
-    }
-}
-
-private struct EntryView: View {
-    let entry: AppSwitcher.Entry
-    let isSelected: Bool
-    let icon: CGFloat
-
-    var body: some View {
-        VStack(spacing: 2) {
-            Image(nsImage: entry.app.icon ?? NSWorkspace.shared.icon(for: .application))
-                .resizable()
-                .frame(width: icon, height: icon)
-                // App icons have a clear margin of about a tenth; this shows around the icon.
-                .background {
-                    RoundedRectangle(cornerRadius: icon * 0.26, style: .continuous)
-                        .fill(Color.accentColor.opacity(isSelected ? 0.65 : 0))
-                        .padding(icon * 0.025)
-                }
-            Text(entry.name)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.white.opacity(isSelected ? 1 : 0.65))
-            HStack(spacing: 3) {
-                if entry.isPlaying { Image(systemName: "speaker.wave.2.fill") }
-                if !entry.isShowing { Image(systemName: "eye.slash.fill") }
-                if let title = entry.title { Text(title) }
-            }
-            .font(.system(size: 11))
-            .foregroundStyle(.white.opacity(0.5))
-            .frame(height: 14)
+        // Glass loses its bright rim in a window that isn't key, as this one never is.
+        .overlay {
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: [.white.opacity(0.7), .white.opacity(0.1), .white.opacity(0.45)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1
+            )
+            .allowsHitTesting(false)
         }
-        .lineLimit(1)
-        .padding(.horizontal, 3)
     }
 }
