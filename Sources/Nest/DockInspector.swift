@@ -77,10 +77,10 @@ enum DockInspector {
     }
 
     /// Has the Dock remove an icon by itself, which it does without a restart: it closes the gap
-    /// smoothly. A running app would keep its icon, so it is left alone.
+    /// smoothly. A running app would keep its icon, so it is left alone, unless it runs hidden.
     static func unpin(_ app: URL) async {
         let running = NSWorkspace.shared.runningApplications.contains {
-            $0.bundleURL?.standardizedFileURL.path == app.path
+            $0.activationPolicy == .regular && $0.bundleURL?.standardizedFileURL.path == app.path
         }
         guard !running,
             let title = Bundle(path: "/System/Library/CoreServices/Dock.app")?.localizedString(

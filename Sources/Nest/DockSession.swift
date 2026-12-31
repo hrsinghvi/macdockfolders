@@ -112,7 +112,7 @@ final class DockSession {
             // The app's own icon stands in for the new folder: the Dock would move that.
             tile(of: folder).path != file.standardizedFileURL.path
         else { return false }
-        let drop = { [self] (_: URL, end: DockDrag.End) in
+        let drop = { [self] (_: URL, end: DockDrag.End) -> Void in
             Task {
                 guard let place = await destination(of: file, end, from: id) else {
                     return finished(nil)
@@ -132,7 +132,6 @@ final class DockSession {
                     finished(nil)
                 } catch { finished(error) }
             }
-            return
         }
         let drag = DockDrag(accepts: { [self] in self.folder(at: $0) != nil }, onEnd: drop)
         drag.start(file, takingOver: NSApp.currentEvent?.window ?? NSApp.keyWindow)
@@ -180,6 +179,7 @@ final class DockSession {
     /// Applies everything now, for when Nest quits.
     func finish() {
         DockHiding.resume()
+        DockHiding.settle()
         try? coordinator.releaseDock()
     }
 
