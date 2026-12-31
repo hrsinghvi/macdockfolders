@@ -66,21 +66,33 @@ final class DockDrag: NSObject, NSDraggingSource {
     enum End {
         /// Something took it, usually the Dock.
         case taken(at: CGPoint)
-        /// Dropped right on a Dock icon. The Dock only takes drops between icons.
+        /// Dropped right on a Dock icon, and the Dock made no room beside it.
         case onIcon(URL)
         case cancelled
     }
 
+    /// Whether an icon takes the drop itself, as folders do.
+    private let accepts: (_ icon: URL) -> Bool
     private let onEnd: (_ file: URL, End) -> Void
+    private var tap: ClickTap?
+    private var isDropping = false
     private var dragged: URL?
     private var origin: NSPanel?
     /// Held while dragging: the row that began it may be gone before the drop.
     private var dragging: DockDrag?
 
-    init(onEnd: @escaping (_ file: URL, End) -> Void) { self.onEnd = onEnd }
+    init(
+        accepts: @escaping (_ icon: URL) -> Bool = { _ in false },
+        onEnd: @escaping (_ file: URL, End) -> Void
+    ) {
+        self.accepts = accepts
+        self.onEnd = onEnd
+    }
 
     convenience init(onDrop: @escaping (_ file: URL, _ icon: URL) -> Void) {
-        self.init { file, end in if case .onIcon(let icon) = end { onDrop(file, icon) } }
+        self.init(onEnd: { file, end in
+            if case .onIcon(let icon) = end { onDrop(file, icon) }
+        })
     }
 
     /// Takes over from a control in `window` that is still tracking the press.
@@ -130,7 +142,50 @@ final class DockDrag: NSObject, NSDraggingSource {
         item.setDraggingFrame(view.bounds, contents: NSWorkspace.shared.icon(forFile: file.path))
         dragged = file
         dragging = self
+        isDropping = false
+        tap = ClickTap(releases: true) { [weak self] in self?.release(at: $0) }
         view.beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    /// The Dock refuses drops right on an app's icon, though it may have made room next to it.
+    /// Moves such a drop over there.
+    private func release(at point: CGPoint) -> (() -> Void)? {
+        guard !isDropping, dragged != nil, DockInspector.isNear(point),
+            let icon = DockInspector.items().first(where: { $0.frame.contains(point) }),
+            icon.url.path != dragged?.standardizedFileURL.path, !accepts(icon.url)
+        else { return nil }
+        isDropping = true
+        return { [self] in Task { await dropBeside(icon.frame, from: point) } }
+    }
+
+    private func dropBeside(_ icon: CGRect, from point: CGPoint) async {
+        let edge = DockInspector.edge
+        var beside = point
+        if edge == .bottom || edge == .top {
+            beside.x = point.x < icon.midX ? icon.minX : icon.maxX
+        } else {
+            beside.y = point.y < icon.midY ? icon.minY : icon.maxY
+        }
+        for attempt in 0..<20 {
+            if let gap = DockInspector.gap(in: DockInspector.items(), near: point, edge: edge) {
+                post(.leftMouseDragged, at: gap)
+                try? await Task.sleep(for: .milliseconds(50))
+                return post(.leftMouseUp, at: gap)
+            }
+            // Between two icons is where the Dock makes room.
+            if attempt == 0 { post(.leftMouseDragged, at: beside) }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        post(.leftMouseDragged, at: point)
+        post(.leftMouseUp, at: point)
+    }
+
+    private func post(_ type: CGEventType, at point: CGPoint) {
+        let height = NSScreen.screens.first?.frame.height ?? 0
+        CGEvent(
+            mouseEventSource: nil, mouseType: type,
+            mouseCursorPosition: CGPoint(x: point.x, y: height - point.y), mouseButton: .left
+        )?.post(tap: .cgSessionEventTap)
     }
 
     /// Not `.copy` or `.delete`: a folder dropped on the desktop or Trash must stay where it is.
@@ -159,6 +214,7 @@ final class DockDrag: NSObject, NSDraggingSource {
             }
         }
         dragged = nil
+        tap = nil
         origin?.orderOut(nil)
         origin = nil
         dragging = nil

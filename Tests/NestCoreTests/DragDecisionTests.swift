@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 
+@testable import Nest
 @testable import NestCore
 
 private func app(_ name: String) -> URL { URL(filePath: "/Applications/\(name).app") }
@@ -85,4 +86,17 @@ private func target(
         tracker.update(point: point, time: time, items: [item("A", at: 55)])
     }
     #expect(tracker.target(at: 0.7, optionHeld: false)?.url == app("A"))
+}
+
+@MainActor @Test func gapBesideAnIconIsFound() {
+    let row = [0, 100, 300, 400].map {
+        DockItem(
+            url: URL(filePath: "/\($0).app"), frame: CGRect(x: $0, y: 0, width: 100, height: 110))
+    }
+    let gap = DockInspector.gap(in: row, near: CGPoint(x: 180, y: 50), edge: .bottom)
+    #expect(gap == CGPoint(x: 250, y: 55))
+    #expect(DockInspector.gap(in: row, near: CGPoint(x: 20, y: 50), edge: .bottom) == nil)
+    #expect(
+        DockInspector.gap(in: Array(row.prefix(2)), near: CGPoint(x: 90, y: 50), edge: .bottom)
+            == nil)
 }

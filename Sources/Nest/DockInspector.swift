@@ -56,6 +56,26 @@ enum DockInspector {
     /// App icons in the Dock. Empty without Accessibility permission.
     static func items() -> [DockItem] { elements().compactMap(item) }
 
+    /// The middle of the gap the Dock opened for a dragged icon, if it is next to `point`.
+    static func gap(in items: [DockItem], near point: CGPoint, edge: DockEdge) -> CGPoint? {
+        let isRow = edge == .bottom || edge == .top
+        let frames = items.map(\.frame).sorted { isRow ? $0.minX < $1.minX : $0.minY < $1.minY }
+        let gaps = zip(frames, frames.dropFirst()).compactMap { before, after -> CGPoint? in
+            let size = isRow ? before.width : before.height
+            let (start, end) =
+                isRow ? (before.maxX, after.minX) : (before.maxY, after.minY)
+            let middle =
+                isRow
+                ? CGPoint(x: (start + end) / 2, y: before.midY)
+                : CGPoint(x: before.midX, y: (start + end) / 2)
+            let distance = isRow ? middle.x - point.x : middle.y - point.y
+            return end - start > size / 2 && abs(distance) < size * 1.5 ? middle : nil
+        }
+        return gaps.min {
+            hypot($0.x - point.x, $0.y - point.y) < hypot($1.x - point.x, $1.y - point.y)
+        }
+    }
+
     /// Has the Dock remove an icon by itself, which it does without a restart: it closes the gap
     /// smoothly. A running app would keep its icon, so it is left alone.
     static func unpin(_ app: URL) async {

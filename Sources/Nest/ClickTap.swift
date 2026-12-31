@@ -1,16 +1,19 @@
 import AppKit
 
-/// Takes left clicks meant for covered Dock icons away from the Dock. Mouse only, and exists only
-/// while an icon is covered.
+/// Takes left clicks meant for covered Dock icons away from the Dock, or the release at the end of
+/// a drag. Mouse only, and exists only while an icon is covered or dragged.
 final class ClickTap {
+    private let releases: Bool
     /// Returns what a click at this point does, or nil to leave it alone.
     private let action: (CGPoint) -> (() -> Void)?
     private var pending: (() -> Void)?
     private var port: CFMachPort?
     private var source: CFRunLoopSource?
 
-    init?(action: @escaping (CGPoint) -> (() -> Void)?) {
+    /// `releases`: asks for every release, not only after taking the press.
+    init?(releases: Bool = false, action: @escaping (CGPoint) -> (() -> Void)?) {
         self.action = action
+        self.releases = releases
         let events: CGEventMask =
             1 << CGEventType.leftMouseDown.rawValue | 1 << CGEventType.leftMouseUp.rawValue
         let callback: CGEventTapCallBack = { _, type, event, context in
@@ -40,10 +43,12 @@ final class ClickTap {
 
     private func takes(_ type: CGEventType) -> Bool {
         switch type {
-        case .leftMouseDown:
+        case .leftMouseDown where !releases:
             pending = action(NSEvent.mouseLocation)
             return pending != nil
+        case .leftMouseDown: return false
         case .leftMouseUp:
+            if releases { pending = action(NSEvent.mouseLocation) }
             guard let click = pending else { return false }
             pending = nil
             // Not from inside the callback: opening a popup would hold up the mouse.
