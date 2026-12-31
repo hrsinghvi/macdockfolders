@@ -3,53 +3,77 @@ import Carbon.HIToolbox
 import NestCore
 import SwiftUI
 
-/// Option-Tab: Command-Tab that also has the apps running without a Dock icon, which macOS leaves
-/// out. Uses registered hot keys only, so Nest hears of nothing else that is typed.
+/// Command-Tab, or Option-Tab, that also has the apps running without a Dock icon, which macOS
+/// leaves out. Uses registered hot keys only, so Nest hears of nothing else that is typed.
 @Observable
 final class AppSwitcher {
-    static let key = "optionTabSwitcher"
+    static let key = "switcherShortcut"
     static let signature: OSType = 0x4E73_7477  // "Nstw"
+
+    enum Shortcut: String {
+        case command, option, off
+    }
 
     enum Key: UInt32, CaseIterable {
         case next = 1
-        case previous, cancel, right, left
+        case previous, cancel, right, left, backtick, quit, hide
 
         /// These two always work, the others only while the switcher is open.
         var opens: Bool { self == .next || self == .previous }
+        // ponytail: Q and H are where they are on a US keyboard; look them up if others need it.
         fileprivate var code: Int {
             switch self {
             case .next, .previous: kVK_Tab
             case .cancel: kVK_Escape
             case .right: kVK_RightArrow
             case .left: kVK_LeftArrow
+            case .backtick: kVK_ANSI_Grave
+            case .quit: kVK_ANSI_Q
+            case .hide: kVK_ANSI_H
             }
         }
-        fileprivate var modifiers: Int { self == .previous ? optionKey | shiftKey : optionKey }
     }
 
-    private(set) var apps: [NSRunningApplication] = []
+    /// An app, or one of its windows if it has several.
+    struct Entry {
+        let app: NSRunningApplication
+        var window: AppWindow?
+        var isPlaying = false
+
+        var name: String { app.localizedName ?? "" }
+        var title: String? {
+            guard let title = window?.title, !title.isEmpty, title != name else { return nil }
+            return title
+        }
+        var isShowing: Bool { window.map { !$0.isMinimized } == true && !app.isHidden }
+    }
+
+    private(set) var entries: [Entry] = []
     private(set) var selection = 0
-    var isOpen: Bool { !apps.isEmpty }
+    var isOpen: Bool { !entries.isEmpty }
 
     /// Most recently used first.
     @ObservationIgnored private var recent: [pid_t]
-    @ObservationIgnored private let list: () -> [NSRunningApplication]
-    @ObservationIgnored private let isHeld: () -> Bool
-    @ObservationIgnored private let onSwitch: (NSRunningApplication) -> Void
+    @ObservationIgnored private let list: () -> [Entry]
+    @ObservationIgnored private let isHeld: (Shortcut) -> Bool
+    @ObservationIgnored private let onSwitch: (Entry) -> Void
     @ObservationIgnored private var keys: [Key: EventHotKeyRef] = [:]
     @ObservationIgnored private var handler: EventHandlerRef?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var panel: NSPanel?
     @ObservationIgnored private var openedAt = Date.distantPast
+    @ObservationIgnored private var pointer = CGPoint.zero
 
-    /// `list` gives the apps to choose from, `isHeld` whether Option is still down.
+    /// `list` gives what to choose from, `isHeld` whether Command or Option is still down.
     init(
-        list: @escaping () -> [NSRunningApplication],
-        isHeld: @escaping () -> Bool = {
-            CGEventSource.flagsState(.combinedSessionState).contains(.maskAlternate)
+        list: @escaping () -> [Entry],
+        isHeld: @escaping (Shortcut) -> Bool = {
+            CGEventSource.flagsState(.combinedSessionState)
+                .contains($0 == .command ? .maskCommand : .maskAlternate)
         },
-        onSwitch: @escaping (NSRunningApplication) -> Void = {
-            AppLauncher.bringToFront($0)
+        onSwitch: @escaping (Entry) -> Void = {
+            $0.window?.raise()
+            AppLauncher.bringToFront($0.app)
         }
     ) {
         self.list = list
@@ -85,12 +109,14 @@ final class AppSwitcher {
         timer?.invalidate()
     }
 
-    /// Whether Option-Tab belongs to Nest.
-    var isOn = false {
+    /// The keys that belong to Nest.
+    var shortcut = Shortcut.off {
         didSet {
-            guard isOn != oldValue else { return }
-            if !isOn { close() }
-            for key in Key.allCases where key.opens { register(key, isOn) }
+            guard shortcut != oldValue else { return }
+            close()
+            for key in Key.allCases { register(key, false) }
+            SystemSwitcher.setOn(shortcut != .command)
+            if shortcut != .off { for key in Key.allCases where key.opens { register(key, true) } }
         }
     }
 
@@ -98,9 +124,10 @@ final class AppSwitcher {
         if !on {
             keys.removeValue(forKey: key).map { _ = UnregisterEventHotKey($0) }
         } else if keys[key] == nil {
+            let held = shortcut == .command ? cmdKey : optionKey
             var ref: EventHotKeyRef?
             RegisterEventHotKey(
-                UInt32(key.code), UInt32(key.modifiers),
+                UInt32(key.code), UInt32(key == .previous ? held | shiftKey : held),
                 EventHotKeyID(signature: Self.signature, id: key.rawValue),
                 GetApplicationEventTarget(), 0, &ref)
             keys[key] = ref
@@ -115,24 +142,48 @@ final class AppSwitcher {
         switch key {
         case .cancel: close()
         case .next, .right: isOpen ? move(1) : open(backwards: false)
-        case .previous, .left: isOpen ? move(-1) : open(backwards: true)
+        case .previous, .left, .backtick: isOpen ? move(-1) : open(backwards: true)
+        // Without these two, Command-Q would quit the app in front instead of the chosen one.
+        case .quit: quit()
+        case .hide:
+            guard isOpen else { return }
+            let app = entries[selection].app
+            _ = app.isHidden ? app.unhide() : app.hide()
         }
     }
 
     private func move(_ step: Int) {
-        selection = (selection + step + apps.count) % apps.count
+        select((selection + step + entries.count) % entries.count)
+    }
+
+    private func select(_ index: Int) {
+        guard index != selection else { return }
+        selection = index
         announce()
+    }
+
+    private func quit() {
+        guard isOpen else { return }
+        let app = entries[selection].app
+        app.terminate()
+        let left = entries.filter { $0.app != app }
+        guard !left.isEmpty else { return close() }
+        selection = min(selection, left.count - 1)
+        entries = left
+        layOut()
     }
 
     private func open(backwards: Bool) {
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         if let front { use(front) }
-        apps = list().map { ($0, recent.firstIndex(of: $0.processIdentifier) ?? .max) }
-            .sorted { $0.1 < $1.1 }.map(\.0)
+        entries = list().enumerated()
+            .map { (recent.firstIndex(of: $1.app.processIdentifier) ?? .max, $0, $1) }
+            .sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map(\.2)
         guard isOpen else { return }
-        // The first one is where the user already is, unless that app isn't listed.
-        let next = apps[0].processIdentifier == front && apps.count > 1 ? 1 : 0
-        selection = backwards ? apps.count - 1 : next
+        // Past the app the user is in, all its windows included.
+        let next = entries.firstIndex { $0.app.processIdentifier != front } ?? 0
+        selection = backwards ? entries.count - 1 : next
+        pointer = NSEvent.mouseLocation
         openedAt = .now
         for key in Key.allCases where !key.opens { register(key, true) }
         let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
@@ -143,19 +194,26 @@ final class AppSwitcher {
         announce()
     }
 
-    /// Hot keys don't tell when Option is let go.
+    /// Hot keys don't tell when Command or Option is let go.
     func check() {
         guard isOpen else { return }
-        if !isHeld() { return choose(selection) }
+        if !isHeld(shortcut) { return choose(selection) }
         // A quick tap switches without anything flashing up.
         if panel == nil, openedAt.timeIntervalSinceNow < -0.12 { showPanel() }
+        // Only when it moves: a resting pointer must not undo what Tab chose.
+        let now = NSEvent.mouseLocation
+        if now != pointer, let panel {
+            pointer = now
+            let layout = SwitcherLayout(count: entries.count, screen: screenWidth)
+            if let index = layout.index(at: now, in: panel.frame) { select(index) }
+        }
     }
 
     func choose(_ index: Int) {
-        guard apps.indices.contains(index) else { return close() }
-        let app = apps[index]
+        guard entries.indices.contains(index) else { return close() }
+        let entry = entries[index]
         close()
-        if !app.isTerminated { onSwitch(app) }
+        if !entry.app.isTerminated { onSwitch(entry) }
     }
 
     func close() {
@@ -164,7 +222,7 @@ final class AppSwitcher {
         for key in Key.allCases where !key.opens { register(key, false) }
         panel?.orderOut(nil)
         panel = nil
-        apps = []
+        entries = []
     }
 
     // MARK: Order
@@ -210,15 +268,42 @@ final class AppSwitcher {
         }
     }
 
+    /// The above with their windows. An app that doesn't answer in time is shown without.
+    static func entries(in folders: [Folder]) -> [Entry] {
+        let apps = openApps(in: folders)
+        let windows = AppWindow.all(of: apps.map(\.processIdentifier))
+        let playing = AudioOutput.apps()
+        return zip(apps, windows).flatMap { app, windows in
+            let id = app.bundleIdentifier ?? "-"
+            // Browsers play from a helper named after them.
+            let isPlaying = playing.contains { $0 == id || $0.hasPrefix(id + ".") }
+            return (windows.isEmpty ? [nil] : windows.map(Optional.some)).map {
+                Entry(app: app, window: $0, isPlaying: isPlaying)
+            }
+        }
+    }
+
     // MARK: Showing
 
     private func announce() {
-        guard let name = apps[selection].localizedName else { return }
+        let entry = entries[selection]
+        let name = [entry.name, entry.title].compactMap(\.self).joined(separator: ", ")
         NSAccessibility.post(
             element: NSApp as Any, notification: .announcementRequested,
             userInfo: [
                 .announcement: name, .priority: NSAccessibilityPriorityLevel.high.rawValue,
             ])
+    }
+
+    @ObservationIgnored private var screen = CGRect.zero
+    fileprivate var screenWidth: CGFloat { screen.width }
+
+    private func layOut() {
+        let size = SwitcherLayout(count: entries.count, screen: screenWidth).size
+        panel?.setFrame(
+            CGRect(
+                x: screen.midX - size.width / 2, y: screen.midY - size.height / 2,
+                width: size.width, height: size.height), display: true)
     }
 
     private func showPanel() {
@@ -239,16 +324,13 @@ final class AppSwitcher {
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        let host = FirstClickView(
-            rootView: SwitcherView(switcher: self, width: screen.frame.width * 0.9))
-        panel.contentView = host
-        let size = host.fittingSize
-        panel.setFrame(
-            CGRect(
-                x: screen.frame.midX - size.width / 2, y: screen.frame.midY - size.height / 2,
-                width: size.width, height: size.height), display: true)
-        panel.orderFrontRegardless()
+        // Dark whatever is behind it, as the white names need.
+        panel.appearance = NSAppearance(named: .darkAqua)
+        panel.contentView = FirstClickView(rootView: SwitcherView(switcher: self))
         self.panel = panel
+        self.screen = screen.frame
+        layOut()
+        panel.orderFrontRegardless()
     }
 }
 
@@ -257,56 +339,88 @@ private final class FirstClickView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
 }
 
+/// Shrinks to fit the screen.
+struct SwitcherLayout {
+    static let padding: CGFloat = 24
+    let count: Int
+    let cell: CGFloat
+
+    init(count: Int, screen: CGFloat) {
+        self.count = count
+        cell = min(104, (screen * 0.94 - 2 * Self.padding) / CGFloat(max(count, 1)))
+    }
+
+    var icon: CGFloat { cell * 0.9 }
+    var size: CGSize {
+        CGSize(width: cell * CGFloat(count) + 2 * Self.padding, height: icon + 78)
+    }
+
+    func index(at point: CGPoint, in frame: CGRect) -> Int? {
+        let index = Int(((point.x - frame.minX - Self.padding) / cell).rounded(.down))
+        return frame.contains(point) && (0..<count).contains(index) ? index : nil
+    }
+}
+
 private struct SwitcherView: View {
     let switcher: AppSwitcher
-    /// The most there is room for.
-    let width: CGFloat
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    private var icon: CGFloat {
-        min(80, (width - 40) / CGFloat(max(switcher.apps.count, 1)) - 16)
+    var body: some View {
+        let layout = SwitcherLayout(count: switcher.entries.count, screen: switcher.screenWidth)
+        let shape = RoundedRectangle(cornerRadius: 40, style: .continuous)
+        HStack(spacing: 0) {
+            ForEach(Array(switcher.entries.enumerated()), id: \.offset) { index, entry in
+                Button {
+                    switcher.choose(index)
+                } label: {
+                    EntryView(
+                        entry: entry, isSelected: index == switcher.selection, icon: layout.icon
+                    )
+                    .frame(width: layout.cell)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(
+                    [entry.name, entry.title].compactMap(\.self).joined(separator: ", ")
+                )
+                .accessibilityAddTraits(index == switcher.selection ? .isSelected : [])
+            }
+        }
+        .frame(width: layout.size.width, height: layout.size.height)
+        .background(Color.black.opacity(reduceTransparency ? 0.9 : 0.3), in: shape)
+        .glassEffect(.clear, in: shape)
     }
+}
+
+private struct EntryView: View {
+    let entry: AppSwitcher.Entry
+    let isSelected: Bool
+    let icon: CGFloat
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 34, style: .continuous)
-        VStack(spacing: 8) {
-            HStack(spacing: 0) {
-                ForEach(Array(switcher.apps.enumerated()), id: \.element.processIdentifier) {
-                    index, app in
-                    Button {
-                        switcher.choose(index)
-                    } label: {
-                        Image(nsImage: app.icon ?? NSWorkspace.shared.icon(for: .application))
-                            .resizable()
-                            .frame(width: icon, height: icon)
-                            .padding(8)
-                            .background(
-                                Color.primary.opacity(index == switcher.selection ? 0.18 : 0),
-                                in: .rect(cornerRadius: 22)
-                            )
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(app.localizedName ?? "")
-                    .accessibilityAddTraits(index == switcher.selection ? .isSelected : [])
+        VStack(spacing: 2) {
+            Image(nsImage: entry.app.icon ?? NSWorkspace.shared.icon(for: .application))
+                .resizable()
+                .frame(width: icon, height: icon)
+                // App icons have a clear margin of about a tenth; this shows around the icon.
+                .background {
+                    RoundedRectangle(cornerRadius: icon * 0.26, style: .continuous)
+                        .fill(Color.accentColor.opacity(isSelected ? 0.65 : 0))
+                        .padding(icon * 0.025)
                 }
+            Text(entry.name)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.white.opacity(isSelected ? 1 : 0.65))
+            HStack(spacing: 3) {
+                if entry.isPlaying { Image(systemName: "speaker.wave.2.fill") }
+                if !entry.isShowing { Image(systemName: "eye.slash.fill") }
+                if let title = entry.title { Text(title) }
             }
-            Text(name)
-                .font(.title3.weight(.medium))
-                .lineLimit(1)
+            .font(.system(size: 11))
+            .foregroundStyle(.white.opacity(0.5))
+            .frame(height: 14)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 18)
-        .padding(.bottom, 14)
-        .background(
-            Color(nsColor: .windowBackgroundColor).opacity(reduceTransparency ? 1 : 0.35), in: shape
-        )
-        .glassEffect(.regular, in: shape)
-    }
-
-    private var name: String {
-        let apps = switcher.apps
-        return apps.indices.contains(switcher.selection)
-            ? apps[switcher.selection].localizedName ?? "" : ""
+        .lineLimit(1)
+        .padding(.horizontal, 3)
     }
 }

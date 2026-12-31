@@ -65,7 +65,8 @@ Failure even if it "works": popup feels unlike Apple's; a user loses their Dock 
 | `DockEditor` | Reads and writes `com.apple.dock` `persistent-apps`, backs it up, restarts the Dock. |
 | `DragWatcher`, `DragTracker`, `DockCover` | Follow a drag over live Dock icons, decide merge or reorder, preview the folder. |
 | `NestWindow`, `WindowModel`, `FolderInspector`, `FolderPreview` | The main window. Style changes show at once and are saved a moment later. |
-| `AppSwitcher` | Option-Tab: Command-Tab that includes apps without a Dock icon. |
+| `AppSwitcher` | Option-Tab or Command-Tab, with apps that have no Dock icon and every window. |
+| `SystemSwitcher` | Turns the Command-Tab of macOS off and on with a private call (`CGSSetSymbolicHotKeyEnabled`). The setting outlives Nest, so it is undone on quit and on crashes. |
 | `HotKeys`, `AppLauncher` | Folder shortcuts; opening apps, hidden from the Dock if wanted. |
 | `DockSession`, `DockHiding`, `ClickTap` | Hold Dock changes back while folders are edited: keep the Dock on screen, cover icons that are out of date, take clicks on them. |
 | `PopupController` | Non-activating panel positioned at the folder, hosting SwiftUI. |

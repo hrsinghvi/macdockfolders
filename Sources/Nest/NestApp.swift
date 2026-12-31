@@ -52,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Info.plist has Nest start without a Dock icon, so none flashes up when it is turned off.
     func applicationWillFinishLaunching(_: Notification) {
         UserDefaults.standard.register(defaults: [
-            Self.dockIconKey: true, AppSwitcher.key: true,
+            Self.dockIconKey: true, AppSwitcher.key: AppSwitcher.Shortcut.option.rawValue,
         ])
         NotificationCenter.default.addObserver(
             self, selector: #selector(updateSwitcher), name: UserDefaults.didChangeNotification,
@@ -64,7 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func updateSwitcher() {
-        switcher?.isOn = UserDefaults.standard.bool(forKey: AppSwitcher.key)
+        let shortcut = UserDefaults.standard.string(forKey: AppSwitcher.key) ?? ""
+        switcher?.shortcut = .init(rawValue: shortcut) ?? .off
     }
 
     @objc private func updateDockIcon() {
@@ -122,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             for await folders in Observations({ coordinator.folders }) { hotKeys.update(folders) }
         }
-        switcher = AppSwitcher(list: { AppSwitcher.openApps(in: coordinator.folders) })
+        switcher = AppSwitcher(list: { AppSwitcher.entries(in: coordinator.folders) })
         updateSwitcher()
         if coordinator.folders.isEmpty || !DockInspector.isTrusted || openedByUser(notification) {
             window?.show()
@@ -140,6 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_: Notification) {
+        switcher?.shortcut = .off
         window?.model.flush()
         session?.finish()
     }

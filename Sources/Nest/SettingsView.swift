@@ -9,7 +9,7 @@ struct SettingsView: View {
 
     @AppStorage(AppDelegate.dockIconKey) private var showDockIcon = true
     @AppStorage("showMenuBarIcon") private var showMenuBarIcon = true
-    @AppStorage(AppSwitcher.key) private var optionTab = true
+    @AppStorage(AppSwitcher.key) private var switcher = AppSwitcher.Shortcut.option
     @AppStorage(AppLauncher.hidingKey) private var hideOpenApps = false
     @State private var loginStatus = SMAppService.mainApp.status
     @State private var loginError: String?
@@ -65,9 +65,17 @@ struct SettingsView: View {
             }
 
             Section {
-                Toggle("Switch apps with Option-Tab", isOn: $optionTab)
+                Picker("Switch apps with", selection: $switcher) {
+                    Text("Command-Tab").tag(AppSwitcher.Shortcut.command)
+                    Text("Option-Tab").tag(AppSwitcher.Shortcut.option)
+                    Text("Off").tag(AppSwitcher.Shortcut.off)
+                }
             } footer: {
-                Text("Works like Command-Tab, and also has the apps that are hidden.")
+                Text(
+                    """
+                    Nest's switcher also has the apps that are hidden. Command-Tab replaces the \
+                    one of macOS while Nest is open.
+                    """)
             }
 
             Section("About") {
