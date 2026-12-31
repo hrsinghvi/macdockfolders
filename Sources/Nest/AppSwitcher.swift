@@ -44,12 +44,15 @@ final class AppSwitcher {
     @ObservationIgnored private let list: () -> [NSRunningApplication]
     @ObservationIgnored private let isHeld: (Shortcut) -> Bool
     @ObservationIgnored private let onSwitch: (NSRunningApplication) -> Void
+    @ObservationIgnored private let onQuit: (NSRunningApplication) -> Void
+    /// Where the pointer was when an app was quit. Until another app is chosen, letting go then
+    /// switches to nothing.
+    @ObservationIgnored private var quitAt: CGPoint?
     @ObservationIgnored private var keys: [Key: EventHotKeyRef] = [:]
     @ObservationIgnored private var handler: EventHandlerRef?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var panel: NSPanel?
     @ObservationIgnored private var fading: NSPanel?
-    @ObservationIgnored private var openedAt = Date.distantPast
     @ObservationIgnored private var pointer = CGPoint.zero
 
     /// `list` gives what to choose from, `isHeld` whether Command or Option is still down.
@@ -61,11 +64,13 @@ final class AppSwitcher {
         },
         onSwitch: @escaping (NSRunningApplication) -> Void = {
             AppLauncher.bringToFront($0)
-        }
+        },
+        onQuit: @escaping (NSRunningApplication) -> Void = { $0.terminate() }
     ) {
         self.list = list
         self.isHeld = isHeld
         self.onSwitch = onSwitch
+        self.onQuit = onQuit
         recent = Self.windowOrder()
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(activated),
@@ -140,6 +145,7 @@ final class AppSwitcher {
     }
 
     private func move(_ step: Int) {
+        quitAt = nil
         select((selection + step + apps.count) % apps.count)
     }
 
@@ -152,7 +158,8 @@ final class AppSwitcher {
     private func quit() {
         guard isOpen else { return }
         let app = apps[selection]
-        app.terminate()
+        onQuit(app)
+        quitAt = NSEvent.mouseLocation
         let left = apps.filter { $0 != app }
         guard !left.isEmpty else { return close() }
         selection = min(selection, left.count - 1)
@@ -172,10 +179,14 @@ final class AppSwitcher {
         let next = apps.firstIndex { $0.processIdentifier != front } ?? 0
         selection = backwards ? apps.count - 1 : next
         pointer = NSEvent.mouseLocation
-        openedAt = .now
+        quitAt = nil
         for key in Key.allCases where !key.opens { register(key, true) }
         let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.check() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.panel == nil { self.showPanel() }
+                self.check()
+            }
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
@@ -185,13 +196,13 @@ final class AppSwitcher {
     /// Hot keys don't tell when Command or Option is let go.
     func check() {
         guard isOpen else { return }
-        if !isHeld(shortcut) { return choose(selection) }
-        // A quick tap switches without anything flashing up.
-        if panel == nil, openedAt.timeIntervalSinceNow < -0.12 { showPanel() }
+        if !isHeld(shortcut) { return quitAt == nil ? choose(selection) : close() }
         // Only when it moves: a resting pointer must not undo what Tab chose.
         let now = NSEvent.mouseLocation
         if now != pointer, panel != nil {
             pointer = now
+            // Quitting moves the icons, so a slip of the pointer is no choice.
+            if let quitAt, hypot(now.x - quitAt.x, now.y - quitAt.y) > 60 { self.quitAt = nil }
             let layout = SwitcherLayout(count: apps.count, screen: screen.width)
             if let index = layout.index(at: now, in: layout.frame(in: screen)) { select(index) }
         }
@@ -351,7 +362,6 @@ struct SwitcherLayout {
 private struct SwitcherView: View {
     let switcher: AppSwitcher
     let screen: CGFloat
-    @State private var shown = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -401,10 +411,6 @@ private struct SwitcherView: View {
             .allowsHitTesting(false)
         }
         .animation(motion, value: switcher.apps)
-        .scaleEffect(shown || reduceMotion ? 1 : 0.92)
-        .opacity(shown ? 1 : 0)
-        .animation(.snappy(duration: 0.16), value: shown)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear { shown = true }
     }
 }

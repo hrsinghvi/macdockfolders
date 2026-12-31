@@ -45,6 +45,33 @@ import Testing
         #expect(chosen == 0 && !switcher.isOpen)
     }
 
+    @Test func quittingDoesNotSwitch() throws {
+        let apps = someApps()
+        try #require(apps.count == 3)
+        var held = true
+        var chosen = 0
+        var quit: [NSRunningApplication] = []
+        let switcher = AppSwitcher(
+            list: { apps }, isHeld: { _ in held }, onSwitch: { _ in chosen += 1 },
+            onQuit: { quit.append($0) })
+        switcher.press(.next)
+        let first = switcher.apps[0]
+        switcher.press(.quit)
+        #expect(quit == [first] && switcher.apps.count == 2)
+        held = false
+        switcher.check()
+        #expect(chosen == 0 && !switcher.isOpen)
+
+        // Choosing another app afterwards does switch.
+        held = true
+        switcher.press(.next)
+        switcher.press(.quit)
+        switcher.press(.next)
+        held = false
+        switcher.check()
+        #expect(chosen == 1)
+    }
+
     @Test func startsAtTheAppUsedBefore() throws {
         let front = try #require(NSWorkspace.shared.frontmostApplication)
         let switcher = AppSwitcher(
