@@ -73,6 +73,8 @@ final class DockDrag: NSObject, NSDraggingSource {
 
     /// Whether an icon takes the drop itself, as folders do.
     private let accepts: (_ icon: URL) -> Bool
+    /// With this, what becomes of the icon after a cancelled drag is up to the caller too.
+    private let onMove: ((CGPoint) -> Void)?
     private let onEnd: (_ file: URL, End) -> Void
     private var tap: ClickTap?
     private var isDropping = false
@@ -83,9 +85,11 @@ final class DockDrag: NSObject, NSDraggingSource {
 
     init(
         accepts: @escaping (_ icon: URL) -> Bool = { _ in false },
+        onMove: ((CGPoint) -> Void)? = nil,
         onEnd: @escaping (_ file: URL, End) -> Void
     ) {
         self.accepts = accepts
+        self.onMove = onMove
         self.onEnd = onEnd
     }
 
@@ -194,7 +198,9 @@ final class DockDrag: NSObject, NSDraggingSource {
     ) -> NSDragOperation { .generic }
 
     func draggingSession(_ session: NSDraggingSession, movedTo point: NSPoint) {
-        session.animatesToStartingPositionsOnCancelOrFail = !DockInspector.isNear(point)
+        session.animatesToStartingPositionsOnCancelOrFail =
+            onMove == nil && !DockInspector.isNear(point)
+        onMove?(point)
     }
 
     func draggingSession(

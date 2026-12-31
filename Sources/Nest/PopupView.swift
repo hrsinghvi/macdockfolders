@@ -281,7 +281,7 @@ struct PopupView: View {
             .scaleEffect(drag.dropped ? 1 : 1.12)
             .shadow(color: .black.opacity(drag.dropped ? 0 : 0.3), radius: 10, y: 5)
             .overlay(alignment: .top) {
-                if drag.outside {
+                if drag.outside, !drag.handedOver {
                     Text("Remove")
                         .font(.callout.weight(.medium))
                         .fixedSize()
@@ -297,6 +297,7 @@ struct PopupView: View {
             .accessibilityHidden(true)
             .animation(motion, value: drag.outside)
             .animation(motion, value: drag.dropped)
+            .opacity(drag.drawnByDrag ? 0 : 1)
             .task(id: drag.dropped) {
                 guard drag.dropped else { return }
                 try? await Task.sleep(for: .milliseconds(reduceMotion ? 0 : 280))

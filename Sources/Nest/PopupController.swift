@@ -131,14 +131,22 @@ final class PopupController {
                 move: { [coordinator] from, to in
                     try edit { try coordinator.move(in: id, from: from, to: to) }
                 },
-                dragOut: { [weak self, session] app, finished in
-                    let panel = self?.open?.panel
-                    // It covers the screen, and would take the drop instead of the Dock.
-                    panel?.ignoresMouseEvents = session.dragOut(app, of: id, dissolving: true) {
-                        panel?.ignoresMouseEvents = false
-                        finished($0)
-                    }
-                    return panel?.ignoresMouseEvents == true
+                dragOut: { [weak self, session] app, moved, finished in
+                    guard let open = self?.open else { return false }
+                    // The panel covers the screen, and would take the drop instead of the Dock.
+                    // Under the popup itself it has to: a window behind could take the app.
+                    let started = session.dragOut(
+                        app, of: id, dissolving: true,
+                        moved: {
+                            moved($0)
+                            open.panel.ignoresMouseEvents = open.model.drag?.outside != false
+                        },
+                        finished: {
+                            open.panel.ignoresMouseEvents = false
+                            finished($0)
+                        })
+                    if started { open.panel.ignoresMouseEvents = true }
+                    return started
                 },
                 close: { [weak self] in self?.close() },
                 openAll: { [coordinator] in

@@ -106,7 +106,8 @@ final class DockSession {
     /// Drags an app out of a folder, to where it is dropped in the Dock or onto another folder.
     /// Dropped anywhere else, it stays in its folder. False when it can't be dragged.
     func dragOut(
-        _ app: AppRef, of id: UUID, dissolving: Bool, finished: @escaping ((any Error)?) -> Void
+        _ app: AppRef, of id: UUID, dissolving: Bool, moved: ((CGPoint) -> Void)? = nil,
+        finished: @escaping ((any Error)?) -> Void
     ) -> Bool {
         guard let folder = coordinator.folder(id), let file = app.resolvedURL(),
             // The app's own icon stands in for the new folder: the Dock would move that.
@@ -133,7 +134,8 @@ final class DockSession {
                 } catch { finished(error) }
             }
         }
-        let drag = DockDrag(accepts: { [self] in self.folder(at: $0) != nil }, onEnd: drop)
+        let drag = DockDrag(
+            accepts: { [self] in self.folder(at: $0) != nil }, onMove: moved, onEnd: drop)
         drag.start(file, takingOver: NSApp.currentEvent?.window ?? NSApp.keyWindow)
         return true
     }

@@ -39,7 +39,7 @@ private struct LivePopup: View {
                     remove: { source.preview.onRemove($0) },
                     rename: { _ in },
                     move: { source.preview.onMove($0, $1) },
-                    dragOut: { source.preview.onDragOut($0, $1) },
+                    dragOut: { app, _, finished in source.preview.onDragOut(app, finished) },
                     close: {})))
     }
 

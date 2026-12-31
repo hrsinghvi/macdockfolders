@@ -158,3 +158,57 @@ func draggingInAWindowReorders(style: FolderStyle) {
     box.inWindow.openAll()
     #expect(box.calls == ["close", "openAll"])
 }
+
+/// Out of the popup, back in and dropped there: the app ends up where it was let go.
+@MainActor @Test func draggingBackIntoThePopupReorders() throws {
+    let box = Box(3)
+    var moved: ((CGPoint) -> Void)?
+    var finished: (((any Error)?) -> Void)?
+    var actions = box.actions
+    actions.dragOut = {
+        (moved, finished) = ($1, $2)
+        return true
+    }
+    let screen = CGRect(x: 0, y: 0, width: 1600, height: 1000)
+    let model = PopupModel(
+        load: { box.folder }, anchor: CGRect(x: 800, y: 0, width: 80, height: 80), screen: screen,
+        visible: screen, edge: .bottom, actions: actions)
+    let all = apps(3)
+    func slot(_ index: Int) -> CGPoint {
+        let center = model.layout.iconCenter(index)
+        return CGPoint(
+            x: model.body.minX + center.x, y: model.body.minY + PopupLayout.header + center.y)
+    }
+    let (first, second) = (slot(0), slot(1))
+    let away = CGPoint(x: 100, y: 100)
+    func onScreen(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x, y: 1000 - point.y) }
+
+    func dragOut() {
+        model.pressMoved(all[0], from: first, to: first)
+        model.pressMoved(all[0], from: first, to: away)
+        // The press ends as soon as the other drag takes over.
+        model.pressEnded()
+        moved?(onScreen(away))
+    }
+    dragOut()
+    #expect(box.folder?.apps == all && model.apps == [all[1], all[2]])
+    moved?(onScreen(second))
+    #expect(model.apps == all && model.slot(of: all[0]) == 1)
+    finished?(nil)
+    #expect(model.drag?.dropped == true && model.drag?.drawnByDrag == false)
+    model.finishDrop()
+    #expect(box.folder?.apps == [all[1], all[0], all[2]] && model.drag == nil)
+
+    // Dropped nowhere, it returns to its slot.
+    box.folder?.apps = all
+    dragOut()
+    finished?(nil)
+    model.finishDrop()
+    #expect(box.folder?.apps == all && model.apps == all && model.drag == nil)
+
+    // Taken by the Dock.
+    dragOut()
+    box.folder?.apps.removeFirst()
+    finished?(nil)
+    #expect(model.drag == nil && model.apps == [all[1], all[2]])
+}

@@ -78,9 +78,16 @@ final class PopupModel {
         var rename: (String) throws -> Void
         /// `to` is the app's index after the move.
         var move: (_ from: Int, _ to: Int) throws -> Void
-        /// Takes over dragging an app that left the popup, and reports back when it is dropped.
+        /// Takes over dragging an app that left the popup, and reports where it is on the screen
+        /// and when it is dropped.
         /// Without it, or when it returns false, dropping an app outside removes it.
-        var dragOut: ((AppRef, _ finished: @escaping ((any Error)?) -> Void) -> Bool)?
+        var dragOut:
+            (
+                (
+                    AppRef, _ moved: @escaping (CGPoint) -> Void,
+                    _ finished: @escaping ((any Error)?) -> Void
+                ) -> Bool
+            )?
         var close: () -> Void
         /// Nil hides the command.
         var openAll: (() -> Void)?
@@ -89,10 +96,14 @@ final class PopupModel {
     struct Drag {
         let app: AppRef
         /// From the pointer to the middle of the icon, so the icon does not jump when picked up.
-        let grab: CGSize
+        var grab: CGSize
         var location: CGPoint
         var target: Int
         var outside = false
+        /// Left the popup, so a drag that the Dock takes part in has it, until it is dropped.
+        var handedOver = false
+        /// macOS draws the icon.
+        var drawnByDrag = false
         var dropped = false
     }
 
@@ -117,8 +128,6 @@ final class PopupModel {
     var draft = ""
     private(set) var error: String?
     private(set) var drag: Drag?
-    /// Out of the popup, on its way to the Dock.
-    private var leaving: AppRef?
 
     @ObservationIgnored private var pressStart: CGPoint?
     /// Set by Esc: the button is still down, so ignore it until the next press.
@@ -174,7 +183,7 @@ final class PopupModel {
     /// Keeps the popup on its icon while the Dock magnifies, slides or reorders. Holds still while
     /// the pointer is busy inside it.
     func follow(icon: CGRect) {
-        guard let edge, drag == nil, pressStart == nil else { return }
+        guard let edge, drag == nil || drag?.handedOver == true, pressStart == nil else { return }
         let next = PopupPlacement.follow(anchor, icon: icon, screen: screen, edge: edge)
         if next != anchor { anchor = next }
     }
@@ -182,7 +191,12 @@ final class PopupModel {
     // MARK: Contents
 
     var name: String { load()?.name ?? "" }
-    var apps: [AppRef] { (load()?.apps ?? []).filter { $0 != leaving } }
+    /// Without an app that is being dragged somewhere else.
+    var apps: [AppRef] {
+        guard let drag, drag.handedOver, drag.outside else { return allApps }
+        return allApps.filter { $0 != drag.app }
+    }
+    private var allApps: [AppRef] { load()?.apps ?? [] }
     var style: FolderStyle { load()?.style ?? firstStyle }
     var layout: PopupLayout { PopupLayout(style, room: room) }
     var pages: Int { layout.pages(apps.count) }
@@ -212,8 +226,10 @@ final class PopupModel {
     // MARK: Layout
 
     /// The popup including its pointer.
-    var frame: CGRect {
-        var size = layout.size(apps: apps.count)
+    var frame: CGRect { frame(apps: apps.count) }
+
+    private func frame(apps: Int) -> CGRect {
+        var size = layout.size(apps: apps)
         if error != nil { size.height += 36 }
         if inWindow { return CGRect(origin: .zero, size: size) }
         guard let edge else {
@@ -283,6 +299,7 @@ final class PopupModel {
     }
 
     func pressMoved(_ app: AppRef, from start: CGPoint, to point: CGPoint) {
+        if drag?.handedOver == true { return }
         if pressStart != start {
             finishDrop()
             pressStart = start
@@ -313,7 +330,7 @@ final class PopupModel {
         holdTask?.cancel()
         pressStart = nil
         turn(0)
-        guard let drag else { return }
+        guard let drag, !drag.handedOver else { return }
         if drag.outside {
             self.drag = nil
             remove(drag.app)
@@ -340,29 +357,68 @@ final class PopupModel {
 
     private func aim() {
         guard let point = drag?.location else { return }
-        let outside = !frame.contains(point)
+        let outside = drag?.handedOver == true ? false : !frame.contains(point)
         drag?.outside = outside
         guard !outside else {
             turn(0)
             return leave()
         }
-        drag?.target = slot(at: point)
+        // First: it reads the drag itself.
+        let target = slot(at: point)
+        drag?.target = target
         turn(point.x < body.minX + 24 ? -1 : point.x > body.maxX - 24 ? 1 : 0)
     }
 
     /// Hands the icon over to a drag that the Dock takes part in.
     private func leave() {
         guard let app = drag?.app,
-            actions.dragOut?(app, { [weak self] in self?.left($0) }) == true
+            actions.dragOut?(
+                app, { [weak self] in self?.carry(to: $0) }, { [weak self] in self?.land($0) })
+                == true
         else { return }
-        drag = nil
+        drag?.handedOver = true
+        drag?.target = home(of: app)
         pressCancelled = true
-        leaving = app
         clampPage()
     }
 
-    private func left(_ failure: (any Error)?) {
-        leaving = nil
+    private func home(of app: AppRef) -> Int { allApps.firstIndex(of: app) ?? 0 }
+
+    /// The handed over icon moved, in Cocoa coordinates. Over the popup the apps make room again.
+    private func carry(to point: CGPoint) {
+        guard let app = drag?.app, drag?.handedOver == true else { return }
+        drag?.drawnByDrag = true
+        // From here on in the middle of the pointer, as macOS draws it.
+        drag?.grab = .zero
+        guard !inWindow else { return }
+        let point = CGPoint(x: point.x - screen.minX, y: screen.maxY - point.y)
+        drag?.location = point
+        // As big as with the app, so the popup doesn't flicker between its two sizes.
+        let outside = !frame(apps: allApps.count).contains(point)
+        if drag?.outside != outside { drag?.outside = outside }
+        if outside {
+            drag?.target = home(of: app)
+            turn(0)
+            clampPage()
+        } else {
+            aim()
+        }
+    }
+
+    /// The handed over icon was dropped. If the app is still here, it goes to its slot.
+    private func land(_ failure: (any Error)?) {
+        turn(0)
+        // With the button still down, Esc ended the drag.
+        let cancelled = NSEvent.pressedMouseButtons != 0
+        if let app = drag?.app, let home = allApps.firstIndex(of: app), !inWindow {
+            if cancelled { drag?.target = home }
+            drag?.handedOver = false
+            drag?.drawnByDrag = false
+            drag?.outside = false
+            drag?.dropped = true
+        } else {
+            drag = nil
+        }
         if let failure { attempt("Couldn’t move the app.") { throw failure } }
         clampPage()
         if load() == nil { actions.close() }
@@ -413,6 +469,7 @@ final class PopupModel {
 
     /// Esc undoes one thing at a time: a drag, typing, edit mode, then the popup itself.
     func escape() {
+        if drag?.handedOver == true { return }
         if drag != nil {
             drag = nil
             pressCancelled = true
