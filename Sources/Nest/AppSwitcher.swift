@@ -352,7 +352,7 @@ private struct SwitcherView: View {
                             RoundedRectangle(
                                 cornerRadius: layout.icon * 0.26, style: .continuous
                             )
-                            .fill(Color.accentColor.opacity(index == switcher.selection ? 0.7 : 0))
+                            .fill(Color.gray.opacity(index == switcher.selection ? 0.7 : 0))
                             .padding(layout.icon * 0.025)
                         }
                         .contentShape(.rect)
