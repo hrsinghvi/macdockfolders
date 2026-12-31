@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import NestCore
 import Testing
 
@@ -138,7 +138,7 @@ func draggingInAWindowReorders(style: FolderStyle) {
     let app = apps(1)[0]
     let start = CGPoint(x: 72, y: 88)
     model.pressMoved(app, from: start, to: start)
-    model.pressMoved(app, from: start, to: CGPoint(x: -40, y: 88))
+    model.pressMoved(app, from: start, to: CGPoint(x: -140, y: 88))
     model.pressEnded()
     #expect(box.folder?.apps == Array(apps(3).dropFirst()))
 }
@@ -211,4 +211,22 @@ func draggingInAWindowReorders(style: FolderStyle) {
     box.folder?.apps.removeFirst()
     finished?(nil)
     #expect(model.drag == nil && model.apps == [all[1], all[2]])
+}
+
+/// Its icon must not be picked up by a press on what is around it.
+@MainActor @Test func folderIsOnlyDraggedByItsOwnIcon() throws {
+    let window = NSWindow(
+        contentRect: CGRect(x: 0, y: 0, width: 400, height: 400), styleMask: [], backing: .buffered,
+        defer: false)
+    let view = FolderDragView(frame: CGRect(x: 100, y: 100, width: 100, height: 100))
+    window.contentView?.addSubview(view)
+    func press(_ x: CGFloat, _ y: CGFloat) throws -> NSEvent {
+        try #require(
+            NSEvent.mouseEvent(
+                with: .leftMouseDown, location: CGPoint(x: x, y: y), modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                clickCount: 1, pressure: 1))
+    }
+    #expect(view.covers(try press(150, 150)))
+    #expect(!view.covers(try press(150, 250)))
 }

@@ -59,7 +59,9 @@ final class FolderDragView: NSView {
     func covers(_ event: NSEvent) -> Bool {
         event.window === window && !event.modifierFlags.contains(.control)
             && !isHiddenOrHasHiddenAncestor
-            && visibleRect.contains(convert(event.locationInWindow, from: nil))
+            // `visibleRect` reaches beyond the view when nothing clips it.
+            && bounds.intersection(visibleRect)
+                .contains(convert(event.locationInWindow, from: nil))
     }
 
     private func pressed(_ event: NSEvent) {

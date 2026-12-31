@@ -357,7 +357,9 @@ final class PopupModel {
 
     private func aim() {
         guard let point = drag?.location else { return }
-        let outside = drag?.handedOver == true ? false : !frame.contains(point)
+        // In a window there is room around the popup to be a little careless.
+        let edge = inWindow ? frame.insetBy(dx: -80, dy: -80) : frame
+        let outside = drag?.handedOver == true ? false : !edge.contains(point)
         drag?.outside = outside
         guard !outside else {
             turn(0)

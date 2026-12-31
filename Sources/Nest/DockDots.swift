@@ -10,6 +10,7 @@ final class DockDots {
         let tracker = DockInspector.Tracker()
         var places: [CGRect] = []
         var layers: [CALayer] = []
+        var icon: CGRect?
         var wasCovered = false
 
         init(_ panel: NSPanel) { self.panel = panel }
@@ -19,11 +20,9 @@ final class DockDots {
     private let session: DockSession
     private var folders: [UUID: Dots] = [:]
     private var running: AnyCancellable?
-    private var monitors: [Any] = []
     private var timer: Timer?
     private var link: CADisplayLink?
-    /// Follows the Dock on every frame until then. It only moves around the pointer and when icons
-    /// come and go; otherwise a look now and then will do.
+    /// Follows the Dock on every frame until then: while it moves, or may because of the pointer.
     private var awakeUntil = Date.distantPast
 
     init(coordinator: Coordinator, session: DockSession) {
@@ -39,29 +38,23 @@ final class DockDots {
         Task { [weak self, coordinator] in
             for await _ in Observations({ coordinator.folders }) { self?.update() }
         }
-        let moves: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
-        let global = NSEvent.addGlobalMonitorForEvents(matching: moves) { [weak self] _ in
-            self?.mouseMoved()
-        }
-        let local = NSEvent.addLocalMonitorForEvents(matching: moves) { [weak self] event in
-            self?.mouseMoved()
-            return event
-        }
-        monitors = [global, local].compactMap(\.self)
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.follow() }
+        // Nothing tells when icons come, go or are dragged, and a late dot is easy to see.
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.look() }
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
 
-    private func mouseMoved() {
-        if !folders.isEmpty, DockInspector.isNear(NSEvent.mouseLocation) { wake() }
+    private func look() {
+        guard link == nil, !folders.isEmpty else { return }
+        if DockInspector.isNear(NSEvent.mouseLocation) { wake() }
+        follow()
     }
 
     private func wake() {
-        // Long enough for the Dock to shrink or hide once the pointer is gone.
-        awakeUntil = .now + 1.5
+        // Long enough for the Dock to start to shrink or hide once the pointer is gone.
+        awakeUntil = .now + 1
         if link == nil {
             link = NSScreen.main?.displayLink(target: self, selector: #selector(follow))
             link?.add(to: .main, forMode: .common)
@@ -101,7 +94,7 @@ final class DockDots {
             return layer
         }
         // Lays the dots out anew.
-        dots.panel.setFrame(.zero, display: false)
+        dots.icon = nil
     }
 
     @objc private func follow() {
@@ -116,7 +109,12 @@ final class DockDots {
                 dots.panel.orderOut(nil)
                 continue
             }
-            place(dots, on: DockCover.icon(in: item))
+            let icon = DockCover.icon(in: item)
+            if dots.icon != icon {
+                dots.icon = icon
+                wake()
+                place(dots, on: icon)
+            }
             // A cover that came later is in front of the dots.
             let isCovered = session.isCovered(id)
             if !dots.panel.isVisible || isCovered != dots.wasCovered {
@@ -127,7 +125,6 @@ final class DockDots {
     }
 
     private func place(_ dots: Dots, on icon: CGRect) {
-        guard dots.panel.frame != icon else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         dots.panel.setFrame(icon, display: false)
