@@ -4,16 +4,18 @@ import SwiftUI
 /// The Dock icon of a folder: a clear glass tile holding its first four apps.
 public enum FolderIcon {
     /// The icon at every size the Dock and Finder ask for.
-    public static func image(apps: [URL]) -> NSImage {
+    public static func image(apps: [URL], style: FolderStyle = FolderStyle()) -> NSImage {
         let image = NSImage(size: NSSize(width: 1024, height: 1024))
         for size in [1024, 512, 256, 128, 64, 32] {
-            image.addRepresentations(render(apps: apps, size: size).representations)
+            image.addRepresentations(render(apps: apps, style: style, size: size).representations)
         }
         return image
     }
 
     /// `size` is in pixels. The tile follows Apple's icon grid: 824 of 1024, centred.
-    public static func render(apps: [URL], size: Int) -> NSImage {
+    public static func render(
+        apps: [URL], style: FolderStyle = FolderStyle(), size: Int
+    ) -> NSImage {
         let bitmap = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8,
             samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,

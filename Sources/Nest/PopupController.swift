@@ -111,8 +111,8 @@ final class PopupController {
             anchor: anchor, screen: screen.frame, visible: visible,
             edge: edge,
             actions: .init(
-                launch: {
-                    AppLauncher.open($0)
+                launch: { [coordinator] app in
+                    if let folder = coordinator.folder(id) { AppLauncher.open(app, from: folder) }
                 },
                 remove: { [coordinator] app in
                     try edit { try coordinator.remove(app, from: id) }

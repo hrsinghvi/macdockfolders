@@ -32,11 +32,31 @@ public struct Folder: Codable, Identifiable, Hashable, Sendable {
     public let id: UUID
     public var name: String
     public var apps: [AppRef]
+    public var style: FolderStyle
 
-    public init(id: UUID = UUID(), name: String, apps: [AppRef]) {
+    public init(
+        id: UUID = UUID(), name: String, apps: [AppRef], style: FolderStyle = FolderStyle()
+    ) {
         self.id = id
         self.name = name
         self.apps = apps
+        self.style = style
+    }
+
+    /// Folders from before 0.2 have no style.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        apps = try values.decode([AppRef].self, forKey: .apps)
+        style = try values.decodeIfPresent(FolderStyle.self, forKey: .style) ?? FolderStyle()
+    }
+
+    /// Whether the Dock icon looks the same as another version of the folder's.
+    public func hasSameIcon(as other: Folder) -> Bool {
+        style.tint == other.style.tint && style.strength == other.style.strength
+            && style.icon == other.style.icon
+            && (style.icon != .apps || apps.prefix(4) == other.apps.prefix(4))
     }
 }
 

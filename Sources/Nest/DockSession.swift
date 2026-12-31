@@ -19,6 +19,8 @@ final class DockSession {
     private var timer: Timer?
     private var tap: ClickTap?
     private var popupOpen = false
+    /// While Nest's window is in use, changes collect there. Nobody waits for the Dock then.
+    var windowInUse = false { didSet { if windowInUse { start() } } }
     private var committing = false
 
     /// `onClick` gets clicks on covered icons; the Dock would open the app underneath.
@@ -74,7 +76,7 @@ final class DockSession {
             stale.removeValue(forKey: id)?.cover?.hide()
             return
         }
-        let sameIcon = after.apps.prefix(4) == before.apps.prefix(4)
+        let sameIcon = after.hasSameIcon(as: before)
         if sameIcon && after.name == before.name { return }
         var cover = stale[id]?.cover
         if !sameIcon {
@@ -93,7 +95,8 @@ final class DockSession {
     }
 
     static func icon(of folder: Folder) -> NSImage {
-        FolderIcon.render(apps: folder.apps.compactMap { $0.resolvedURL() }, size: 512)
+        FolderIcon.render(
+            apps: folder.apps.compactMap { $0.resolvedURL() }, style: folder.style, size: 512)
     }
 
     /// Applies everything now, for when Nest quits.
@@ -113,7 +116,9 @@ final class DockSession {
     }
 
     private func check() {
-        guard !popupOpen, !committing, NSEvent.pressedMouseButtons == 0 else { return }
+        guard !popupOpen, !windowInUse, !committing, NSEvent.pressedMouseButtons == 0 else {
+            return
+        }
         if DockHiding.isPaused { return DockHiding.resume() }
         guard coordinator.hasHeldEdits else { return end() }
         // Still pointing at the Dock: there may be more to come.
@@ -134,7 +139,7 @@ final class DockSession {
         }
         let done = stale
         Task {
-            await waitForDock(done.keys.compactMap(coordinator.folder))
+            await waitForDock(done.keys.compactMap(coordinator.folder).filter(coordinator.isInDock))
             for (id, old) in done {
                 if let folder = coordinator.folder(id) {
                     old.cover?.finish(on: coordinator.appURL(folder).standardizedFileURL)
@@ -159,7 +164,7 @@ final class DockSession {
         stale = [:]
         tap = nil
         // A popup may have been opened while the Dock was restarting.
-        guard !popupOpen else { return coordinator.holdDock() }
+        guard !popupOpen, !windowInUse else { return coordinator.holdDock() }
         timer?.invalidate()
         timer = nil
         do { try coordinator.releaseDock() } catch { NSApp.presentError(error) }

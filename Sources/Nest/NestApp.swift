@@ -106,9 +106,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// What the Dock icon will look like if `dragged` is dropped on `target`.
     private func preview(_ target: URL, _ dragged: URL) -> NSImage {
-        let inside = session?.folder(at: target)?.apps.compactMap { $0.resolvedURL() }
+        let folder = session?.folder(at: target)
+        let inside = folder?.apps.compactMap { $0.resolvedURL() }
         let new = inside?.contains { $0.path == dragged.path } == true ? [] : [dragged]
-        return FolderIcon.render(apps: (inside ?? [target]) + new, size: 512)
+        return FolderIcon.render(
+            apps: (inside ?? [target]) + new, style: folder?.style ?? FolderStyle(), size: 512)
     }
 
     private func dropped(_ dragged: URL, on target: URL, preview: DockCover) {

@@ -37,12 +37,14 @@ public final class FolderStore {
 
     /// Returns the apps to put back in the Dock: the removed one, plus the last
     /// one left if that dissolved the folder.
-    public func remove(_ app: AppRef, from id: UUID) throws -> [AppRef] {
+    public func remove(
+        _ app: AppRef, from id: UUID, dissolving: Bool = true
+    ) throws -> [AppRef] {
         let i = try index(of: id)
         var new = folders
         guard let j = new[i].apps.firstIndex(where: { $0.path == app.path }) else { return [] }
         var returned = [new[i].apps.remove(at: j)]
-        if new[i].apps.count < 2 {
+        if dissolving, new[i].apps.count < 2 {
             returned += new.remove(at: i).apps
         }
         try save(new)
@@ -68,6 +70,10 @@ public final class FolderStore {
     public func rename(_ id: UUID, to name: String) throws {
         let others = folders.filter { $0.id != id }.map(\.name)
         try update(id) { $0.name = Self.sanitized(name, existing: others) }
+    }
+
+    public func setStyle(_ style: FolderStyle, of id: UUID) throws {
+        try update(id) { $0.style = style }
     }
 
     /// A name that is safe as a file name and not already taken.

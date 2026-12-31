@@ -103,7 +103,8 @@ public struct StubBuilder {
 
         // After signing, because a custom icon is not part of the signature. The program itself
         // stays validly signed, which is what macOS checks to launch a locally made app.
-        let icon = FolderIcon.image(apps: folder.apps.compactMap { $0.resolvedURL() })
+        let icon = FolderIcon.image(
+            apps: folder.apps.compactMap { $0.resolvedURL() }, style: folder.style)
         guard NSWorkspace.shared.setIcon(icon, forFile: app.path) else {
             throw StubError(errorDescription: "Could not set the folder's icon.")
         }

@@ -117,3 +117,26 @@ private struct Sandbox {
     #expect(throws: DecodingError.self) { try box.store() }
     #expect(try Data(contentsOf: file) == Data("not json".utf8))
 }
+
+@Test func foldersFromBeforeStylesAndBrokenStylesStillLoad() throws {
+    let directory = URL.temporaryDirectory.appending(path: "nest-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let (old, odd) = (UUID(), UUID())
+    try Data(
+        """
+        [{"id":"\(old)","name":"Old","apps":[]},
+         {"id":"\(odd)","name":"Odd","apps":[],
+          "style":{"grid":99,"strength":-3,"icon":"nonsense","showsNames":false}}]
+        """.utf8
+    ).write(to: directory.appending(path: "folders.json"))
+    let store = try FolderStore(directory: directory)
+    #expect(store.folders[0].style == FolderStyle())
+    #expect(store.folders[1].style.grid == 4 && store.folders[1].style.strength == 0)
+    #expect(store.folders[1].style.icon == .apps && !store.folders[1].style.showsNames)
+    var style = FolderStyle()
+    style.tint = Tint.presets[0].tint
+    style.icon = .emoji("🎧")
+    style.shortcut = Shortcut(keyCode: 40, modifiers: 256, key: "K")
+    try store.setStyle(style, of: old)
+    #expect(try FolderStore(directory: directory).folders[0].style == style)
+}

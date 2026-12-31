@@ -3,9 +3,14 @@ import NestCore
 import Observation
 
 enum NestError: LocalizedError {
-    case needsTwoApps
+    case needsTwoApps, emptyFolder
 
-    var errorDescription: String? { "A folder needs at least two different apps." }
+    var errorDescription: String? {
+        switch self {
+        case .needsTwoApps: "A folder needs at least two different apps."
+        case .emptyFolder: "Put an app in the folder first."
+        }
+    }
 }
 
 /// The only place that changes folders, folder apps and the Dock together.
@@ -57,6 +62,12 @@ final class Coordinator {
         try makeFolder(name: name, apps: apps, at: apps.first)
     }
 
+    /// An empty folder, not in the Dock yet.
+    func makeEmptyFolder(name: String = "Folder") throws -> Folder {
+        defer { folders = store.folders }
+        return try store.create(name: freeName(name), apps: [])
+    }
+
     private func makeFolder(name: String, apps: [URL], at anchor: URL?) throws -> Folder {
         let refs = usable(apps)
         guard Set(refs.map(\.path)).count >= 2 else { throw NestError.needsTwoApps }
@@ -84,10 +95,32 @@ final class Coordinator {
         try refresh(id, since: before, removing: pinned(new))
     }
 
-    /// Returns the app to the Dock beside the folder. Dissolves the folder at one app left.
-    func remove(_ app: AppRef, from id: UUID) throws {
+    func setStyle(_ style: FolderStyle, of id: UUID) throws {
+        guard let before = folder(id) else { throw FolderStoreError.unknownFolder(id) }
+        guard before.style != style else { return }
+        defer { folders = store.folders }
+        try store.setStyle(style, of: id)
+        try refresh(id, since: before)
+    }
+
+    /// Returns the app to the Dock beside the folder. Dissolves the folder at one app left, unless
+    /// `dissolving` is false: then it can become empty, and leaves the Dock if it does.
+    func remove(_ app: AppRef, from id: UUID, dissolving: Bool = true) throws {
         guard let before = folder(id) else { throw FolderStoreError.unknownFolder(id) }
         defer { folders = store.folders }
+        guard dissolving else {
+            let returned = try store.remove(app, from: id, dissolving: false)
+                .compactMap { $0.resolvedURL() }
+            let pinned = isInDock(before)
+            if before.apps.count == returned.count {
+                let stub = appURL(before)
+                try dock.apply(removing: [stub], inserting: pinned ? returned : [], at: stub)
+                try stubs.delete(id)
+            } else {
+                try refresh(id, since: before, inserting: pinned ? returned : [])
+            }
+            return
+        }
         let returned = try store.remove(app, from: id).compactMap { $0.resolvedURL() }
         if store.folders.contains(where: { $0.id == id }) {
             try refresh(id, since: before, inserting: returned)
@@ -133,8 +166,15 @@ final class Coordinator {
     /// Pins the folder in the place of `icon`, or at the end. Moves it if it is in the Dock already.
     func addToDock(_ id: UUID, at icon: URL? = nil) throws {
         guard let folder = folder(id) else { return }
+        guard !folder.apps.isEmpty else { throw NestError.emptyFolder }
         let app = try stubs.build(folder)
         try dock.apply(removing: [app], inserting: [app], at: icon)
+    }
+
+    /// Keeps the folder, but not in the Dock.
+    func removeFromDock(_ id: UUID) throws {
+        guard let folder = folder(id) else { return }
+        try dock.apply(removing: [appURL(folder)], inserting: [], at: nil)
     }
 
     /// Puts back the Dock from before Nest, then deletes every folder.
@@ -159,13 +199,13 @@ final class Coordinator {
         }
     }
 
-    /// Rebuilds the folder app only when its icon (the first four apps) changed.
+    /// Rebuilds the folder app only when its icon changed.
     private func refresh(
         _ id: UUID, since before: Folder, removing: [URL] = [], inserting: [URL] = []
     ) throws {
         guard let after = store.folders.first(where: { $0.id == id }) else { return }
         let stub = appURL(after)
-        let iconChanged = after.apps.prefix(4) != before.apps.prefix(4)
+        let iconChanged = !after.hasSameIcon(as: before) || before.apps.isEmpty
         if iconChanged { try stubs.build(after) }
         // Entered anew, or the Dock keeps showing the old icon from its cache.
         let renewed = iconChanged && isInDock(after) ? [stub] : []

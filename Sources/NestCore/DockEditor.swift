@@ -75,13 +75,16 @@ public final class DockEditor {
         held = nil
         guard !edits.isEmpty else { return }
         guard let current = prefs.read() else { throw DockError.unreadable }
-        try replace(current, with: edits.reduce(current) { Self.apply($1, to: $0) })
+        let entries = edits.reduce(current) { Self.apply($1, to: $0) }
+        if (entries as NSArray).isEqual(to: current) { return }
+        try replace(current, with: entries)
     }
 
     /// Inserts at `anchor`'s position, or at the end if it is not pinned. An app that is removed
     /// and inserted gets a new entry, which makes the Dock load its icon again.
     /// Does nothing (no write, no restart) if there is nothing to change.
     public func apply(removing: [URL], inserting: [URL], at anchor: URL?) throws {
+        if removing.isEmpty && inserting.isEmpty { return }
         let edit = Edit(removing: removing, inserting: inserting, anchor: anchor)
         if let held {
             // The Dock may drop icons by itself before the release.

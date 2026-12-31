@@ -184,3 +184,22 @@ private func app(_ name: String) -> URL { URL(filePath: "/System/Applications/\(
     try box.nest.addToDock(id)
     #expect(box.dock.names == ["Calendar", "Music", "Folder"])
 }
+
+@MainActor @Test func windowFoldersCanBeEmptyAndLeaveTheDock() throws {
+    let box = try Sandbox()
+    let id = try box.nest.makeEmptyFolder(name: "Work").id
+    #expect(throws: NestError.self) { try box.nest.addToDock(id) }
+    try box.nest.add([app("Mail"), app("Notes")], to: id)
+    #expect(box.dock.names == ["Calendar", "Music"])
+    try box.nest.addToDock(id)
+    var style = FolderStyle()
+    style.tint = Tint.presets[0].tint
+    try box.nest.setStyle(style, of: id)
+    #expect(box.dock.names == ["Calendar", "Music", "Work"])
+    try box.nest.removeFromDock(id)
+    #expect(box.dock.names == ["Calendar", "Music"] && box.nest.folders.count == 1)
+    for app in box.nest.folders[0].apps {
+        try box.nest.remove(app, from: id, dissolving: false)
+    }
+    #expect(box.nest.folders.count == 1 && box.dock.names == ["Calendar", "Music"])
+}

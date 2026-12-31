@@ -1,13 +1,33 @@
 import AppKit
+import NestCore
 
 /// Opens apps from a folder, if the user wants without the Dock icon macOS gives every open app.
 enum AppLauncher {
-    /// Key of the setting. Off by default: such an app also has no menus and is not in Command-Tab.
+    /// Key of the setting folders without their own follow. Off by default: such an app also has no
+    /// menus and is not in Command-Tab.
     static let hidingKey = "hideOpenApps"
 
-    static func open(_ app: URL) {
-        if UserDefaults.standard.bool(forKey: hidingKey), openHidden(app) { return }
+    static func hides(_ folder: Folder) -> Bool {
+        folder.style.hidesOpenApps ?? UserDefaults.standard.bool(forKey: hidingKey)
+    }
+
+    static func open(_ app: URL, from folder: Folder) {
+        if hides(folder), openHidden(app) { return }
         openNormally(app)
+    }
+
+    /// Asks first when that is a lot of apps.
+    static func openAll(_ folder: Folder) {
+        let apps = folder.apps.compactMap { $0.resolvedURL() }
+        if apps.count > 8 {
+            let alert = NSAlert()
+            alert.messageText = "Open all \(apps.count) apps in “\(folder.name)”?"
+            alert.addButton(withTitle: "Open All")
+            alert.addButton(withTitle: "Cancel")
+            NSApp.activate()
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        for app in apps { open(app, from: folder) }
     }
 
     private nonisolated static func openNormally(_ app: URL) {
