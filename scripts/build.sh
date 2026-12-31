@@ -25,7 +25,8 @@ xcrun actool "$PWD/Resources/Nest.icon" --compile "$PWD/$app/Contents/Resources"
     --output-partial-info-plist "$PWD/.build/icon.plist" >.build/icon.log ||
     { cat .build/icon.log && exit 1; }
 
-# Nested code first, then the bundle that seals it.
-codesign --force --sign "${NEST_SIGN_ID:--}" "$app/Contents/Resources/NestStub"
-codesign --force --sign "${NEST_SIGN_ID:--}" "$app"
+# Nested code first, then the bundle that seals it. The hardened runtime keeps other programs from
+# loading code into Nest and using its permission to control the Dock.
+codesign --force --options runtime --sign "${NEST_SIGN_ID:--}" "$app/Contents/Resources/NestStub"
+codesign --force --options runtime --sign "${NEST_SIGN_ID:--}" "$app"
 echo "$app $version"

@@ -13,6 +13,7 @@ scripts/check.sh
 NEST_SIGN_ID=${NEST_SIGN_ID:-Nest Local Signing} NEST_ARCHS="--arch arm64 --arch x86_64" \
     scripts/build.sh "$version"
 codesign --verify --strict dist/Nest.app
+codesign -dv dist/Nest.app 2>&1 | grep -q "flags=.*runtime"
 
 zip=dist/Nest-$version.zip
 rm -f "$zip"

@@ -6,6 +6,9 @@
 
 - Folder shortcuts use macOS's hot key registration, which needs no permission: macOS tells Nest when one of the chosen combinations is pressed and nothing else. There is no keyboard event tap or key monitor; Nest never reads typing. While you record a shortcut, the recorder reads keys sent to its own focused field.
 
+- While something is dragged, Nest looks at what it is, to notice an app dropped on a Dock icon. Anything else is ignored and nothing is kept.
+- "Hide open apps" starts an app through a private macOS call, without changing the app.
+
 ## Data
 Folder list stored locally in `~/Library/Application Support/Nest`. No accounts, analytics or telemetry. Folder suggestions are worked out on your Mac, from the apps in the Dock and the category each names in its `Info.plist`. The only network call is the update check to GitHub.
 
@@ -21,6 +24,8 @@ Folder list stored locally in `~/Library/Application Support/Nest`. No accounts,
 - Sanitize folder names before using them as file names.
 
 ## Release
+Built with the hardened runtime, so other programs can't load code into Nest and borrow its Dock permission. No entitlements loosen it.
+
 Not notarized (no paid Apple account). Signed with a self-made certificate, "Nest Local Signing", so the Dock permission survives updates; its private key stays in the maintainer's Keychain. Publish a SHA-256 for each zip. Users can build from source.
 
 ## Reporting
