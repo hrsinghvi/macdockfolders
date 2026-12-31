@@ -15,12 +15,12 @@ private struct FolderDragArea: NSViewRepresentable {
 
     func makeNSView(context _: Context) -> FolderDragView {
         let view = FolderDragView()
-        view.drag = DockDrag { [weak coordinator] file, icon in
+        view.drag = DockDrag(onDrop: { [weak coordinator] file, icon in
             guard let coordinator, let folder = coordinator.folder(at: file) else { return }
             do { try coordinator.addToDock(folder.id, at: icon) } catch {
                 NSApp.presentError(error)
             }
-        }
+        })
         return view
     }
 
@@ -82,24 +82,6 @@ final class FolderDragView: NSView {
         let mouse = NSEvent.mouseLocation
         guard hypot(mouse.x - press.at.x, mouse.y - press.at.y) > 4 else { return }
         timer?.invalidate()
-        begin(press.file)
-    }
-
-    private func begin(_ file: URL) {
-        // Ends the list's own tracking, far from everything so nothing counts as clicked.
-        if let window,
-            let release = NSEvent.mouseEvent(
-                with: .leftMouseUp, location: CGPoint(x: -10_000, y: -10_000), modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, eventNumber: 0, clickCount: 1, pressure: 0)
-        {
-            NSApp.postEvent(release, atStart: true)
-        }
-        // As with menus, a drag that starts before tracking is over gets cancelled.
-        let drag = drag
-        Task {
-            try? await Task.sleep(for: .milliseconds(60))
-            drag?.start(file)
-        }
+        drag?.start(press.file, takingOver: window)
     }
 }

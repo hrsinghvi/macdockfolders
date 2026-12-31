@@ -119,31 +119,58 @@ final class Coordinator {
         try refresh(id, since: before)
     }
 
-    /// Returns the app to the Dock beside the folder. Dissolves the folder at one app left, unless
-    /// `dissolving` is false: then it can become empty, and leaves the Dock if it does.
-    func remove(_ app: AppRef, from id: UUID, dissolving: Bool = true) throws {
+    /// Where an app goes that is taken out of a folder.
+    enum Destination {
+        case besideFolder
+        /// In front of `next`, or at the end. `byDock` when the Dock put it there itself.
+        case dock(next: URL?, byDock: Bool)
+        case folder(UUID)
+    }
+
+    /// Dissolves the folder at one app left, unless `dissolving` is false: then it can become
+    /// empty, and leaves the Dock if it does.
+    func remove(
+        _ app: AppRef, from id: UUID, dissolving: Bool = true, to place: Destination = .besideFolder
+    ) throws {
         guard let before = folder(id) else { throw FolderStoreError.unknownFolder(id) }
         defer { folders = store.folders }
+        let isLast = before.apps == [app]
+        func returning(_ apps: [AppRef]) -> [URL] {
+            var apps = apps
+            if case .besideFolder = place {} else { apps.removeAll { $0.path == app.path } }
+            return apps.compactMap { $0.resolvedURL() }
+        }
         guard dissolving else {
-            let returned = try store.remove(app, from: id, dissolving: false)
-                .compactMap { $0.resolvedURL() }
+            let returned = returning(try store.remove(app, from: id, dissolving: false))
             let pinned = isInDock(before)
-            if before.apps.count == returned.count {
+            if isLast {
                 let stub = appURL(before)
                 try dock.apply(removing: [stub], inserting: pinned ? returned : [], at: stub)
                 try stubs.delete(id)
             } else {
                 try refresh(id, since: before, inserting: pinned ? returned : [])
             }
-            return
+            return try put(app, place)
         }
-        let returned = try store.remove(app, from: id).compactMap { $0.resolvedURL() }
+        let returned = returning(try store.remove(app, from: id))
         if store.folders.contains(where: { $0.id == id }) {
             try refresh(id, since: before, inserting: returned)
         } else {
             let stub = appURL(before)
             try dock.apply(removing: [stub], inserting: returned, at: stub)
             try stubs.delete(id)
+        }
+        try put(app, place)
+    }
+
+    private func put(_ app: AppRef, _ place: Destination) throws {
+        guard let url = app.resolvedURL() else { return }
+        switch place {
+        case .besideFolder: break
+        case .dock(let next, let byDock): try dock.place(url, before: next, byDock: byDock)
+        case .folder(let id):
+            folders = store.folders
+            try add([url], to: id)
         }
     }
 

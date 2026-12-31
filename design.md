@@ -46,7 +46,7 @@ Failure even if it "works": popup feels unlike Apple's; a user loses their Dock 
 - **Merge:** both apps leave the Dock, the folder takes the target's position, the popup opens with a name field (ask the user; default "Folder").
 - **Add:** drop an app on a folder.
 - **Open:** click folder. Click an app to launch. Esc or click outside closes.
-- **Edit:** long-press to jiggle; drag to reorder, including across pages; drag out to remove; click title to rename.
+- **Edit:** long-press to jiggle; drag to reorder, including across pages; drag out into the Dock, or onto another folder, to take an app out (dropped anywhere else it stays); click title to rename.
 - **Removed app** returns to the Dock beside the folder (builder's call).
 - **One app left:** folder dissolves into that app, as on iPhone (builder's call).
 - Finder and Trash cannot be foldered.

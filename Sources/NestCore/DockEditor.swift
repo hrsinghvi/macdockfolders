@@ -43,8 +43,8 @@ public enum DockError: Error { case unreadable, wouldEmpty, noBackup }
 
 public final class DockEditor {
     private struct Edit {
-        let removing: [URL]
-        let inserting: [URL]
+        var removing: [URL]
+        var inserting: [URL]
         let anchor: URL?
     }
 
@@ -96,6 +96,18 @@ public final class DockEditor {
         let entries = Self.apply(edit, to: current)
         if (entries as NSArray).isEqual(to: current) { return }
         try replace(current, with: entries)
+    }
+
+    /// Pins an app the user put in the Dock, whatever held edits say about it, in front of `next`
+    /// or at the end. `byDock`: the Dock took it already and will list it by itself.
+    public func place(_ app: URL, before next: URL?, byDock: Bool) throws {
+        held = held?.map { edit in
+            var edit = edit
+            edit.removing.removeAll { Self.path($0) == Self.path(app) }
+            edit.inserting.removeAll { Self.path($0) == Self.path(app) }
+            return edit
+        }
+        try apply(removing: byDock ? [] : [app], inserting: [app], at: next)
     }
 
     private static func apply(_ edit: Edit, to current: [DockEntry]) -> [DockEntry] {

@@ -163,6 +163,13 @@ final class WindowModel {
         }
     }
 
+    func dragOut(
+        _ app: AppRef, of id: UUID, finished: @escaping ((any Error)?) -> Void
+    ) -> Bool {
+        flush()
+        return session.dragOut(app, of: id, dissolving: false, finished: finished)
+    }
+
     func move(in id: UUID, from: Int, to: Int) {
         edit(id, "Couldn't move the app.") { try coordinator.move(in: id, from: from, to: to) }
     }

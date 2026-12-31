@@ -131,6 +131,15 @@ final class PopupController {
                 move: { [coordinator] from, to in
                     try edit { try coordinator.move(in: id, from: from, to: to) }
                 },
+                dragOut: { [weak self, session] app, finished in
+                    let panel = self?.open?.panel
+                    // It covers the screen, and would take the drop instead of the Dock.
+                    panel?.ignoresMouseEvents = session.dragOut(app, of: id, dissolving: true) {
+                        panel?.ignoresMouseEvents = false
+                        finished($0)
+                    }
+                    return panel?.ignoresMouseEvents == true
+                },
                 close: { [weak self] in self?.close() },
                 openAll: { [coordinator] in
                     if let folder = coordinator.folder(id) { AppLauncher.openAll(folder) }

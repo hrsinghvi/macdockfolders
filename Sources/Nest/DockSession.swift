@@ -103,6 +103,73 @@ final class DockSession {
         watchClicks()
     }
 
+    /// Drags an app out of a folder, to where it is dropped in the Dock or onto another folder.
+    /// Dropped anywhere else, it stays in its folder. False when it can't be dragged.
+    func dragOut(
+        _ app: AppRef, of id: UUID, dissolving: Bool, finished: @escaping ((any Error)?) -> Void
+    ) -> Bool {
+        guard let folder = coordinator.folder(id), let file = app.resolvedURL(),
+            // The app's own icon stands in for the new folder: the Dock would move that.
+            tile(of: folder).path != file.standardizedFileURL.path
+        else { return false }
+        let drag = DockDrag { [self] _, end in
+            Task {
+                guard let place = await destination(of: file, end, from: id) else {
+                    return finished(nil)
+                }
+                do {
+                    let remove = { [self] in
+                        try edit(id) {
+                            try coordinator.remove(app, from: id, dissolving: dissolving, to: place)
+                        }
+                    }
+                    // The other folder's icon changes too.
+                    if case .folder(let other) = place {
+                        try edit(other, remove)
+                    } else {
+                        try remove()
+                    }
+                    finished(nil)
+                } catch { finished(error) }
+            }
+        }
+        drag.start(file, takingOver: NSApp.currentEvent?.window ?? NSApp.keyWindow)
+        return true
+    }
+
+    private func destination(of app: URL, _ end: DockDrag.End, from id: UUID) async
+        -> Coordinator.Destination?
+    {
+        switch end {
+        case .cancelled: return nil
+        case .onIcon(let icon):
+            guard let folder = folder(at: icon) else { return .dock(next: icon, byDock: false) }
+            return folder.id == id ? nil : .folder(folder.id)
+        case .taken(let point):
+            // Folder apps accept apps themselves.
+            if let icon = DockInspector.items().first(where: { $0.frame.contains(point) }),
+                let folder = folder(at: icon.url)
+            {
+                return folder.id == id ? nil : .folder(folder.id)
+            }
+            // Other apps take files too, so see whether it is in the Dock now.
+            guard DockInspector.isNear(point) else { return nil }
+            for _ in 0..<20 {
+                let icons = DockInspector.items()
+                if let index = icons.firstIndex(where: {
+                    $0.url.path == app.standardizedFileURL.path
+                        && $0.frame.insetBy(dx: -$0.frame.width, dy: -$0.frame.height)
+                            .contains(point)
+                }) {
+                    let next = icons.dropFirst(index + 1).first?.url
+                    return .dock(next: next, byDock: true)
+                }
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+            return nil
+        }
+    }
+
     static func icon(of folder: Folder) -> NSImage {
         FolderIcon.render(
             apps: folder.apps.compactMap { $0.resolvedURL() }, style: folder.style, size: 512)

@@ -192,3 +192,18 @@ private func equal(_ a: [DockEntry]?, _ b: [DockEntry]?) -> Bool {
     #expect(dock.names == ["A", "B"])
     #expect(dock.entries?.first?["GUID"] as? Int != 42)
 }
+
+/// Merged into a folder and dragged out again before the Dock learned of either.
+@Test func placedAppSurvivesEarlierHeldEdits() throws {
+    for byDock in [true, false] {
+        let dock = FakeDock([tile("A"), tile("B"), tile("C")])
+        let editor = DockEditor(prefs: dock, backups: backupsDirectory())
+        editor.hold()
+        try editor.apply(removing: [app("A"), app("B")], inserting: [app("S")], at: app("B"))
+        try editor.place(app("A"), before: app("C"), byDock: byDock)
+        // The Dock lists what it took by itself, but not what was dropped on an icon.
+        if byDock { dock.entries = [tile("B"), tile("C"), tile("A")] }
+        try editor.release()
+        #expect(dock.names == (byDock ? ["S", "C", "A"] : ["S", "A", "C"]))
+    }
+}

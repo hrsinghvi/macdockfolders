@@ -46,7 +46,8 @@ struct FolderPreview: View {
             PopupPreview(
                 folder: folder,
                 onMove: { model.move(in: folder.id, from: $0, to: $1) },
-                onRemove: { model.remove($0, from: folder.id) })
+                onRemove: { model.remove($0, from: folder.id) },
+                onDragOut: { model.dragOut($0, of: folder.id, finished: $1) })
             FolderImage(folder: folder, size: 112)
                 .padding(6)
                 .glassEffect(.clear, in: .rect(cornerRadius: 34))

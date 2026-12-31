@@ -331,3 +331,25 @@ private func app(_ name: String) -> URL { URL(filePath: "/System/Applications/\(
     #expect(box.dock.names == ["Folder", "Calendar", "Music"])
     #expect(box.nest.folder(id)?.apps.count == 2)
 }
+
+@MainActor @Test func appDraggedOutGoesWhereItWasDropped() throws {
+    let box = try Sandbox()
+    let id = try box.nest.makeFolder(target: app("Notes"), dragged: app("Music")).id
+    try box.nest.add([app("Chess")], to: id)
+    let folder = try #require(box.nest.folder(id))
+    try box.nest.remove(folder.apps[1], from: id, to: .dock(next: app("Mail"), byDock: false))
+    #expect(box.dock.names == ["Music", "Mail", "Folder", "Calendar"])
+    // The last app returns to the folder's place, the dragged one doesn't.
+    try box.nest.remove(folder.apps[0], from: id, to: .dock(next: nil, byDock: false))
+    #expect(box.dock.names == ["Music", "Mail", "Chess", "Calendar", "Notes"])
+}
+
+@MainActor @Test func appDraggedOntoAnotherFolderMovesThere() throws {
+    let box = try Sandbox()
+    let from = try box.nest.makeFolder(target: app("Notes"), dragged: app("Music"))
+    let other = try box.nest.makeFolder(target: app("Mail"), dragged: app("Calendar")).id
+    try box.nest.remove(from.apps[1], from: from.id, dissolving: false, to: .folder(other))
+    #expect(box.nest.folder(from.id)?.apps.map(\.name) == ["Notes"])
+    #expect(box.nest.folder(other)?.apps.map(\.name) == ["Mail", "Calendar", "Music"])
+    #expect(!box.dock.names.contains("Music"))
+}

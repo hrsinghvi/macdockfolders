@@ -60,20 +60,49 @@ final class MenuDrag {
     }
 }
 
-/// Drags a folder app as the Dock expects one. The drag starts from a small window of its own, so
-/// it doesn't matter what becomes of the view the press was on.
+/// Drags an app or a folder app as the Dock expects one. The drag starts from a small window of its
+/// own, so it doesn't matter what becomes of the view the press was on.
 final class DockDrag: NSObject, NSDraggingSource {
-    /// Called for a drop right on a Dock icon. The Dock only takes drops between icons.
-    private let onDrop: (_ file: URL, _ icon: URL) -> Void
+    enum End {
+        /// Something took it, usually the Dock.
+        case taken(at: CGPoint)
+        /// Dropped right on a Dock icon. The Dock only takes drops between icons.
+        case onIcon(URL)
+        case cancelled
+    }
+
+    private let onEnd: (_ file: URL, End) -> Void
     private var dragged: URL?
     private var origin: NSPanel?
     /// Held while dragging: the row that began it may be gone before the drop.
     private var dragging: DockDrag?
 
-    init(onDrop: @escaping (_ file: URL, _ icon: URL) -> Void) { self.onDrop = onDrop }
+    init(onEnd: @escaping (_ file: URL, End) -> Void) { self.onEnd = onEnd }
+
+    convenience init(onDrop: @escaping (_ file: URL, _ icon: URL) -> Void) {
+        self.init { file, end in if case .onIcon(let icon) = end { onDrop(file, icon) } }
+    }
+
+    /// Takes over from a control in `window` that is still tracking the press.
+    func start(_ file: URL, takingOver window: NSWindow?) {
+        // Ends that tracking, far from everything so nothing counts as clicked.
+        if let window,
+            let release = NSEvent.mouseEvent(
+                with: .leftMouseUp, location: CGPoint(x: -10_000, y: -10_000), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 0)
+        {
+            NSApp.postEvent(release, atStart: true)
+        }
+        // As with menus, a drag that starts before tracking is over gets cancelled.
+        Task {
+            try? await Task.sleep(for: .milliseconds(60))
+            start(file)
+        }
+    }
 
     func start(_ file: URL) {
-        guard NSEvent.pressedMouseButtons == 1 else { return }
+        guard NSEvent.pressedMouseButtons == 1 else { return onEnd(file, .cancelled) }
         let mouse = NSEvent.mouseLocation
         let size: CGFloat = 64
         let panel = NSPanel(
@@ -96,7 +125,7 @@ final class DockDrag: NSObject, NSDraggingSource {
                 modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
                 pressure: 1)
-        else { return }
+        else { return onEnd(file, .cancelled) }
         let item = NSDraggingItem(pasteboardWriter: file as NSURL)
         item.setDraggingFrame(view.bounds, contents: NSWorkspace.shared.icon(forFile: file.path))
         dragged = file
@@ -116,12 +145,18 @@ final class DockDrag: NSObject, NSDraggingSource {
     func draggingSession(
         _: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation
     ) {
-        // With the button still down, Esc ended the drag.
-        if operation.isEmpty, NSEvent.pressedMouseButtons == 0, let dragged,
-            let icon = DockInspector.items().first(where: { $0.frame.contains(point) }),
-            icon.url.path != dragged.standardizedFileURL.path
-        {
-            onDrop(dragged, icon.url)
+        if let dragged {
+            // With the button still down, Esc ended the drag.
+            if NSEvent.pressedMouseButtons == 0, !operation.isEmpty {
+                onEnd(dragged, .taken(at: point))
+            } else if NSEvent.pressedMouseButtons == 0,
+                let icon = DockInspector.items().first(where: { $0.frame.contains(point) }),
+                icon.url.path != dragged.standardizedFileURL.path
+            {
+                onEnd(dragged, .onIcon(icon.url))
+            } else {
+                onEnd(dragged, .cancelled)
+            }
         }
         dragged = nil
         origin?.orderOut(nil)

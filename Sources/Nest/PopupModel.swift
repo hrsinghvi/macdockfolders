@@ -78,6 +78,9 @@ final class PopupModel {
         var rename: (String) throws -> Void
         /// `to` is the app's index after the move.
         var move: (_ from: Int, _ to: Int) throws -> Void
+        /// Takes over dragging an app that left the popup, and reports back when it is dropped.
+        /// Without it, or when it returns false, dropping an app outside removes it.
+        var dragOut: ((AppRef, _ finished: @escaping ((any Error)?) -> Void) -> Bool)?
         var close: () -> Void
         /// Nil hides the command.
         var openAll: (() -> Void)?
@@ -114,6 +117,8 @@ final class PopupModel {
     var draft = ""
     private(set) var error: String?
     private(set) var drag: Drag?
+    /// Out of the popup, on its way to the Dock.
+    private var leaving: AppRef?
 
     @ObservationIgnored private var pressStart: CGPoint?
     /// Set by Esc: the button is still down, so ignore it until the next press.
@@ -177,7 +182,7 @@ final class PopupModel {
     // MARK: Contents
 
     var name: String { load()?.name ?? "" }
-    var apps: [AppRef] { load()?.apps ?? [] }
+    var apps: [AppRef] { (load()?.apps ?? []).filter { $0 != leaving } }
     var style: FolderStyle { load()?.style ?? firstStyle }
     var layout: PopupLayout { PopupLayout(style, room: room) }
     var pages: Int { layout.pages(apps.count) }
@@ -265,7 +270,7 @@ final class PopupModel {
     // MARK: Click, hold and drag
 
     func launch(_ app: AppRef) {
-        guard !editing, commitName(), let url = app.resolvedURL() else { return }
+        guard !editing, drag == nil, commitName(), let url = app.resolvedURL() else { return }
         actions.launch(url)
         actions.close()
     }
@@ -288,11 +293,10 @@ final class PopupModel {
                 if !Task.isCancelled, !inWindow, commitName() { editing = true }
             }
         }
-        let moved = hypot(point.x - start.x, point.y - start.y) > 5
-        guard editing || inWindow else {
-            if moved { holdTask?.cancel() }
-            return
-        }
+        // A click may slip a little.
+        let slack: CGFloat = editing || inWindow ? 5 : 9
+        let moved = hypot(point.x - start.x, point.y - start.y) > slack
+        if moved { holdTask?.cancel() }
         if drag == nil {
             guard moved, !pressCancelled, apps.contains(app) else { return }
             let center = screenCenter(slot(of: app))
@@ -338,9 +342,30 @@ final class PopupModel {
         guard let point = drag?.location else { return }
         let outside = !frame.contains(point)
         drag?.outside = outside
-        guard !outside else { return turn(0) }
+        guard !outside else {
+            turn(0)
+            return leave()
+        }
         drag?.target = slot(at: point)
         turn(point.x < body.minX + 24 ? -1 : point.x > body.maxX - 24 ? 1 : 0)
+    }
+
+    /// Hands the icon over to a drag that the Dock takes part in.
+    private func leave() {
+        guard let app = drag?.app,
+            actions.dragOut?(app, { [weak self] in self?.left($0) }) == true
+        else { return }
+        drag = nil
+        pressCancelled = true
+        leaving = app
+        clampPage()
+    }
+
+    private func left(_ failure: (any Error)?) {
+        leaving = nil
+        if let failure { attempt("Couldn’t move the app.") { throw failure } }
+        clampPage()
+        if load() == nil { actions.close() }
     }
 
     /// Turns pages for as long as the icon is held at an edge.

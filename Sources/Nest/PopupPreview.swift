@@ -7,6 +7,7 @@ struct PopupPreview: View {
     /// `to` is the app's index after the move.
     let onMove: (_ from: Int, _ to: Int) -> Void
     let onRemove: (AppRef) -> Void
+    let onDragOut: (AppRef, _ finished: @escaping ((any Error)?) -> Void) -> Bool
 
     var body: some View {
         // Another folder starts over on its first page.
@@ -38,6 +39,7 @@ private struct LivePopup: View {
                     remove: { source.preview.onRemove($0) },
                     rename: { _ in },
                     move: { source.preview.onMove($0, $1) },
+                    dragOut: { source.preview.onDragOut($0, $1) },
                     close: {})))
     }
 
