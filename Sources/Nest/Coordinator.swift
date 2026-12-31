@@ -103,11 +103,12 @@ final class Coordinator {
 
     func add(_ apps: [URL], to id: UUID) throws {
         guard let before = folder(id) else { throw FolderStoreError.unknownFolder(id) }
-        let new = usable(apps).filter { app in !before.apps.contains { $0.path == app.path } }
-        guard !new.isEmpty else { return }
+        let dropped = usable(apps)
+        let new = dropped.filter { app in !before.apps.contains { $0.path == app.path } }
         defer { folders = store.folders }
         for app in new { try store.add(app, to: id) }
-        try refresh(id, since: before, removing: pinned(new))
+        // Also those that were in the folder already: the Dock pins an icon where it is dropped.
+        try refresh(id, since: before, removing: pinned(dropped))
     }
 
     func setStyle(_ style: FolderStyle, of id: UUID) throws {

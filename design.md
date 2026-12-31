@@ -64,6 +64,8 @@ Failure even if it "works": popup feels unlike Apple's; a user loses their Dock 
 | `StubBuilder` | Writes `~/Applications/Nest/<Name>.app`: tiny launcher, ad-hoc signed, with a see-through custom icon (macOS puts its own tile behind translucent bundle icons). Click sends `nest://open?folder=<id>` to Nest. |
 | `DockEditor` | Reads and writes `com.apple.dock` `persistent-apps`, backs it up, restarts the Dock. |
 | `DragWatcher`, `DragTracker`, `DockCover` | Follow a drag over live Dock icons, decide merge or reorder, preview the folder. |
+| `NestWindow`, `WindowModel`, `FolderInspector`, `FolderPreview` | The main window. Style changes show at once and are saved a moment later. |
+| `HotKeys`, `AppLauncher` | Folder shortcuts; opening apps, hidden from the Dock if wanted. |
 | `DockSession`, `DockHiding`, `ClickTap` | Hold Dock changes back while folders are edited: keep the Dock on screen, cover icons that are out of date, take clicks on them. |
 | `PopupController` | Non-activating panel positioned at the folder, hosting SwiftUI. |
 | `SettingsView`, `MenuBarItem` | Settings window and menu bar item. |

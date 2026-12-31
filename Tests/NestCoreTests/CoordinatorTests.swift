@@ -322,3 +322,12 @@ private func app(_ name: String) -> URL { URL(filePath: "/System/Applications/\(
     session.finish()
     #expect(box.dock.names == ["Calendar", "Music"])
 }
+
+@MainActor @Test func appDroppedOnItsOwnFolderLeavesTheDock() throws {
+    let box = try Sandbox()
+    let id = try box.nest.makeFolder(target: app("Mail"), dragged: app("Notes")).id
+    box.dock.entries?.append(DockEditor.entry(for: app("Notes")))
+    try box.nest.add([app("Notes")], to: id)
+    #expect(box.dock.names == ["Folder", "Calendar", "Music"])
+    #expect(box.nest.folder(id)?.apps.count == 2)
+}
