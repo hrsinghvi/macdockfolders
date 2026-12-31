@@ -19,6 +19,8 @@ struct NestApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var coordinator: Coordinator?
+    static let dockIconKey = "showDockIcon"
+
     private(set) var popup: PopupController?
     private var session: DockSession?
     private var watcher: DragWatcher?
@@ -42,6 +44,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onRequestAccess: DragWatcher.requestPermission)
         } catch {
             // Reported in applicationDidFinishLaunching, once alerts can be shown.
+        }
+    }
+
+    /// Info.plist has Nest start without a Dock icon, so none flashes up when it is turned off.
+    func applicationWillFinishLaunching(_: Notification) {
+        UserDefaults.standard.register(defaults: [Self.dockIconKey: true])
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(updateDockIcon), name: UserDefaults.didChangeNotification,
+            object: nil)
+        updateDockIcon()
+    }
+
+    @objc private func updateDockIcon() {
+        let policy: NSApplication.ActivationPolicy =
+            UserDefaults.standard.bool(forKey: Self.dockIconKey) ? .regular : .accessory
+        guard NSApp.activationPolicy() != policy else { return }
+        let window = NSApp.keyWindow
+        NSApp.setActivationPolicy(policy)
+        // macOS puts an app that loses its Dock icon behind the others.
+        guard let window else { return }
+        DispatchQueue.main.async {
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
         }
     }
 

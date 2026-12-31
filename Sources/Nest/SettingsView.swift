@@ -7,6 +7,7 @@ struct SettingsView: View {
     let coordinator: Coordinator
     let onRequestAccess: () -> Void
 
+    @AppStorage(AppDelegate.dockIconKey) private var showDockIcon = true
     @AppStorage("showMenuBarIcon") private var showMenuBarIcon = true
     @AppStorage(AppLauncher.hidingKey) private var hideOpenApps = false
     @State private var loginStatus = SMAppService.mainApp.status
@@ -36,7 +37,8 @@ struct SettingsView: View {
             }
 
             Section {
-                Toggle("Show icon in menu bar", isOn: $showMenuBarIcon)
+                Toggle("Show Nest in Dock", isOn: $showDockIcon)
+                Toggle("Show Nest in menu bar", isOn: $showMenuBarIcon)
                 Toggle("Open Nest at login", isOn: openAtLogin)
                 if loginStatus == .requiresApproval {
                     LabeledContent("Allow Nest in Login Items to finish.") {
@@ -45,8 +47,8 @@ struct SettingsView: View {
                 }
                 ErrorText(loginError)
             } footer: {
-                if !showMenuBarIcon {
-                    Text("To get back to Nest without the icon, open the app again.")
+                if !showMenuBarIcon && !showDockIcon {
+                    Text("Nest keeps running. To get back to it, open it from Applications.")
                 }
             }
 
@@ -88,7 +90,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 540)
+        .frame(width: 460, height: 570)
         .confirmationDialog("Restore your Dock?", isPresented: $confirmingRestore) {
             Button("Restore my Dock", role: .destructive, action: restore)
             Button("Cancel", role: .cancel) {}

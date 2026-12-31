@@ -52,9 +52,9 @@ Failure even if it "works": popup feels unlike Apple's; a user loses their Dock 
 - Finder and Trash cannot be foldered.
 
 ## App surfaces
-- **Settings window:** menu bar icon on/off, launch at login, version, check for updates, list of folders, "Restore my Dock", customization.
+- **Settings window:** Dock icon and menu bar icon on/off, launch at login, version, check for updates, list of folders, "Restore my Dock", customization.
 - **Menu bar item (toggleable):** folders list (click to open, drag to the Dock to pin or move), new folder, settings, quit.
-- With the menu bar icon off, opening Nest.app again shows Settings.
+- With both icons off, opening Nest.app again shows its window.
 - Customization: see the plan for the Nest window below.
 
 ## Architecture
