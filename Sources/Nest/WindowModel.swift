@@ -27,7 +27,9 @@ final class WindowModel {
     private var styleEdits: [PartialKeyPath<FolderStyle>: (inout FolderStyle) -> Void] = [:]
     /// The name while it is being typed.
     private var typedName: String?
-    /// The folder the two above belong to.
+    /// The typed name while it is being saved, which runs the run loop.
+    private var savingName: String?
+    /// The folder the three above belong to.
     @ObservationIgnored private var editing: UUID?
     @ObservationIgnored private var saving: Task<Void, Never>?
 
@@ -48,7 +50,10 @@ final class WindowModel {
         return folder
     }
 
-    var name: String { typedName ?? folder?.name ?? "" }
+    var name: String {
+        guard let folder else { return "" }
+        return (editing == folder.id ? typedName ?? savingName : nil) ?? folder.name
+    }
 
     /// The folder in the sidebar, which keeps its saved name while a new one is typed.
     func current(_ folder: Folder) -> Folder {
@@ -96,6 +101,8 @@ final class WindowModel {
         self.typedName = nil
         let name = typedName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let editing, !name.isEmpty else { return }
+        savingName = name
+        defer { savingName = nil }
         edit(editing, "Couldn't rename the folder.") {
             try coordinator.rename(editing, to: name)
         }
