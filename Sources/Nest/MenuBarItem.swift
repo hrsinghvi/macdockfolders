@@ -13,6 +13,7 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
     /// The icon on the screen where the menu was opened; every screen has its own copy.
     private var anchor = CGRect.zero
     private var drag: MenuDrag?
+    private var isShown: Bool?
 
     init(
         coordinator: Coordinator, onOpenFolder: @escaping (UUID, CGRect) -> Void,
@@ -103,7 +104,10 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
 
     @objc private func updateVisibility() {
         let show = UserDefaults.standard.bool(forKey: "showMenuBarIcon")
-        if item.isVisible != show { item.isVisible = show }
+        // Not `item.isVisible`: setting that changes the defaults too, before it has the new value.
+        guard isShown != show else { return }
+        isShown = show
+        item.isVisible = show
     }
 
     @objc private func openFolder(_ sender: NSMenuItem) {
