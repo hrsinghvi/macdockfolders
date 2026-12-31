@@ -8,6 +8,9 @@ public struct StubError: LocalizedError {
 /// Main actor only: `NSWorkspace.setIcon` fails or crashes when used from several threads.
 @MainActor
 public struct StubBuilder {
+    /// Raise when NestStub changes, so that existing folders get the new one.
+    static let version = "2"
+
     private let directory: URL
     private let stubBinary: URL
     private var files: FileManager { .default }
@@ -47,6 +50,14 @@ public struct StubBuilder {
         return target
     }
 
+    /// Whether the folder's app was made by an older Nest.
+    public func isOutdated(_ id: UUID) -> Bool {
+        bundles(of: id).contains {
+            let info = NSDictionary(contentsOf: $0.appending(path: "Contents/Info.plist"))
+            return info?["CFBundleVersion"] as? String != Self.version
+        }
+    }
+
     public func delete(_ id: UUID) throws {
         for app in bundles(of: id) { try files.removeItem(at: app) }
     }
@@ -83,7 +94,7 @@ public struct StubBuilder {
             "CFBundleName": folder.name,
             "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": "1.0",
-            "CFBundleVersion": "1",
+            "CFBundleVersion": Self.version,
             "CFBundleDocumentTypes": [
                 [
                     "CFBundleTypeName": "Application",

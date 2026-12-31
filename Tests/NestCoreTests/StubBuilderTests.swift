@@ -115,3 +115,14 @@ func unsafeNameBuildsOneBundle(name: String, expected: String) throws {
     let glass = try #require(bitmap.colorAt(x: 64, y: 64)?.alphaComponent)
     #expect(glass > 0 && glass < 0.6)
 }
+
+@MainActor @Test func appOfAnOlderNestIsOutdated() throws {
+    let sandbox = try Sandbox()
+    let work = folder("Work")
+    let app = try sandbox.builder.build(work)
+    #expect(!sandbox.builder.isOutdated(work.id))
+    let info = NSMutableDictionary(dictionary: try info(app))
+    info["CFBundleVersion"] = "1"
+    try info.write(to: app.appending(path: "Contents/Info.plist"))
+    #expect(sandbox.builder.isOutdated(work.id))
+}

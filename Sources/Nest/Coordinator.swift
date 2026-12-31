@@ -57,6 +57,11 @@ final class Coordinator {
     /// The user put a folder in the Dock or took it out, and is waiting to see that happen.
     @ObservationIgnored private(set) var wantsDockNow = false
 
+    /// The Dock doesn't notice: name, place and icon stay the same.
+    func updateFolderApps() {
+        for folder in folders where stubs.isOutdated(folder.id) { _ = try? stubs.build(folder) }
+    }
+
     func folder(_ id: UUID) -> Folder? { folders.first { $0.id == id } }
 
     func folder(at url: URL) -> Folder? {

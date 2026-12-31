@@ -40,8 +40,11 @@ final class Stub: NSObject, NSApplicationDelegate {
     private func openFolder() async throws {
         guard let folderID, let nest else { return alertMissing() }
         let link = URL(string: "nest://open?folder=\(folderID.uuidString)")!
+        // Only the popup should show. Activating Nest would bring its window to the front as well.
+        let quietly = NSWorkspace.OpenConfiguration()
+        quietly.activates = false
         try await NSWorkspace.shared.open(
-            [link], withApplicationAt: nest, configuration: NSWorkspace.OpenConfiguration())
+            [link], withApplicationAt: nest, configuration: quietly)
     }
 
     private func add(_ apps: [String]) async throws {

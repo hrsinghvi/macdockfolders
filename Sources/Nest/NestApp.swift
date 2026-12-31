@@ -93,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        coordinator.updateFolderApps()
         menuBarItem = MenuBarItem(
             coordinator: coordinator,
             onOpenFolder: { [weak self] in self?.popup?.show($0, naming: false, menuBarItem: $1) },
