@@ -19,9 +19,11 @@ final class DockSession {
     private var timer: Timer?
     private var tap: ClickTap?
     private var popupOpen = false
-    /// While Nest's window is in use, changes collect there. Nobody waits for the Dock then.
+    /// While Nest's window is in use, changes wait, except to whether a folder is in the Dock.
     var windowInUse = false { didSet { if windowInUse { start() } } }
     private var committing = false
+    /// Building a folder app runs the run loop, and so the timer, in the middle of a change.
+    private var changing = false
 
     /// `onClick` gets clicks on covered icons; the Dock would open the app underneath.
     init(coordinator: Coordinator, onClick: @escaping (UUID) -> Void) {
@@ -59,6 +61,8 @@ final class DockSession {
     func merge(_ dragged: URL, onto target: URL, preview: DockCover) throws -> Folder {
         start()
         DockHiding.pause()
+        changing = true
+        defer { changing = false }
         let folder = try coordinator.makeFolder(target: target, dragged: dragged)
         stale[folder.id] = Stale(tile: target, cover: preview)
         watchClicks()
@@ -71,11 +75,16 @@ final class DockSession {
         start()
         if preview != nil { DockHiding.pause() }
         let tile = tile(of: before)
+        let wasInDock = coordinator.isInDock(before)
+        changing = true
+        defer { changing = false }
         try change()
-        guard let after = coordinator.folder(id) else {
+        guard let after = coordinator.folder(id), coordinator.isInDock(after) else {
             stale.removeValue(forKey: id)?.cover?.hide()
             return
         }
+        // Not in the Dock before: there is no icon to cover.
+        guard wasInDock else { return }
         let sameIcon = after.hasSameIcon(as: before)
         if sameIcon && after.name == before.name { return }
         var cover = stale[id]?.cover
@@ -116,9 +125,9 @@ final class DockSession {
     }
 
     private func check() {
-        guard !popupOpen, !windowInUse, !committing, NSEvent.pressedMouseButtons == 0 else {
-            return
-        }
+        guard !popupOpen, !committing, !changing, NSEvent.pressedMouseButtons == 0 else { return }
+        if coordinator.wantsDockNow { return DockHiding.isPaused ? DockHiding.resume() : commit() }
+        guard !windowInUse else { return }
         if DockHiding.isPaused { return DockHiding.resume() }
         guard coordinator.hasHeldEdits else { return end() }
         // Still pointing at the Dock: there may be more to come.
@@ -137,7 +146,11 @@ final class DockSession {
         do { try coordinator.releaseDock() } catch {
             Task { NSApp.presentError(error) }
         }
+        if windowInUse { coordinator.holdDock() }
+        // Edits made while the Dock restarts belong to the next commit.
         let done = stale
+        stale = [:]
+        tap = nil
         Task {
             await waitForDock(done.keys.compactMap(coordinator.folder).filter(coordinator.isInDock))
             for (id, old) in done {
@@ -147,12 +160,13 @@ final class DockSession {
                     old.cover?.hide()
                 }
             }
+            // `check` ends the session, unless there is more to do by now.
             committing = false
-            end()
         }
     }
 
     private func waitForDock(_ folders: [Folder]) async {
+        guard DockInspector.isTrusted else { return }
         let paths = Set(folders.map { coordinator.appURL($0).standardizedFileURL.path })
         for _ in 0..<100 {
             if paths.isSubset(of: DockInspector.items().map(\.url.path)) { return }
@@ -161,10 +175,9 @@ final class DockSession {
     }
 
     private func end() {
+        for old in stale.values { old.cover?.hide() }
         stale = [:]
         tap = nil
-        // A popup may have been opened while the Dock was restarting.
-        guard !popupOpen, !windowInUse else { return coordinator.holdDock() }
         timer?.invalidate()
         timer = nil
         do { try coordinator.releaseDock() } catch { NSApp.presentError(error) }

@@ -23,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var session: DockSession?
     private var watcher: DragWatcher?
     private var menuBarItem: MenuBarItem?
+    private var window: NestWindow?
+    private var hotKeys: HotKeys?
     private var settings: NSWindow?
 
     override init() {
@@ -35,12 +37,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             self.session = session
             popup = PopupController(coordinator: coordinator, session: session)
+            window = NestWindow(
+                model: WindowModel(coordinator: coordinator, session: session),
+                onRequestAccess: DragWatcher.requestPermission)
         } catch {
             // Reported in applicationDidFinishLaunching, once alerts can be shown.
         }
     }
 
-    func applicationDidFinishLaunching(_: Notification) {
+    func applicationDidFinishLaunching(_ notification: Notification) {
         guard let coordinator else {
             let alert = NSAlert()
             alert.messageText = "Nest can't read your folders"
@@ -54,6 +59,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarItem = MenuBarItem(
             coordinator: coordinator,
             onOpenFolder: { [weak self] in self?.popup?.show($0, naming: false, menuBarItem: $1) },
+            onOpenNest: { [weak self] in self?.window?.show() },
+            onNewFolder: { [weak self] in
+                self?.window?.show()
+                self?.window?.model.newFolder()
+            },
             onSettings: { [weak self] in self?.showSettings() })
         let watcher = DragWatcher(
             preview: { [weak self] in self?.preview($0, $1) ?? NSImage() },
@@ -68,13 +78,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self, selector: #selector(drainInbox), name: .init(NestPaths.inboxNotification),
             object: nil)
         drainInbox()
-        if coordinator.folders.isEmpty || !DockInspector.isTrusted { showSettings() }
+        let hotKeys = HotKeys { [weak self] in self?.popup?.show($0, naming: false) }
+        self.hotKeys = hotKeys
+        Task {
+            for await folders in Observations({ coordinator.folders }) { hotKeys.update(folders) }
+        }
+        if coordinator.folders.isEmpty || !DockInspector.isTrusted || openedByUser(notification) {
+            window?.show()
+        }
     }
 
-    func applicationWillTerminate(_: Notification) { session?.finish() }
+    /// Not at login, and not by a click on a folder.
+    private func openedByUser(_ launch: Notification) -> Bool {
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let atLogin =
+            event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue
+            == OSType(keyAELaunchedAsLogInItem)
+        let isDefault = launch.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool
+        return !atLogin && isDefault != false
+    }
+
+    func applicationWillTerminate(_: Notification) {
+        window?.model.flush()
+        session?.finish()
+    }
 
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
-        showSettings()
+        window?.show()
         return false
     }
 
@@ -90,8 +120,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let view = SettingsView(
                 coordinator: coordinator, onRequestAccess: DragWatcher.requestPermission)
             let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-            window.title = "Nest"
-            window.styleMask = [.titled, .closable, .miniaturizable]
+            window.title = "Nest Settings"
+            window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false
             window.center()
             settings = window

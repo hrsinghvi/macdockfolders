@@ -16,7 +16,10 @@ enum NestError: LocalizedError {
 /// The only place that changes folders, folder apps and the Dock together.
 @Observable
 final class Coordinator {
-    private(set) var folders: [Folder] = []
+    private(set) var folders: [Folder] = [] { didSet { checkDock() } }
+    /// Folders in the Dock, counting changes that are held back. For views: `isInDock` reads the
+    /// Dock's list, which can't be observed.
+    private(set) var docked: Set<UUID> = []
 
     @ObservationIgnored private let store: FolderStore
     @ObservationIgnored private let stubs: StubBuilder
@@ -35,12 +38,24 @@ final class Coordinator {
         inbox = support.appending(path: "inbox")
         self.folderApps = folderApps
         folders = store.folders
+        checkDock()
+    }
+
+    /// Notices folders the user moved in or out of the Dock.
+    func checkDock() {
+        let now = Set(folders.filter(isInDock).map(\.id))
+        if now != docked { docked = now }
     }
 
     /// Until `releaseDock()`, changes are saved but the Dock itself stays as it is.
     func holdDock() { dock.hold() }
-    func releaseDock() throws { try dock.release() }
+    func releaseDock() throws {
+        wantsDockNow = false
+        try dock.release()
+    }
     var hasHeldEdits: Bool { dock.hasHeldEdits }
+    /// The user put a folder in the Dock or took it out, and is waiting to see that happen.
+    @ObservationIgnored private(set) var wantsDockNow = false
 
     func folder(_ id: UUID) -> Folder? { folders.first { $0.id == id } }
 
@@ -164,22 +179,28 @@ final class Coordinator {
     }
 
     /// Pins the folder in the place of `icon`, or at the end. Moves it if it is in the Dock already.
-    func addToDock(_ id: UUID, at icon: URL? = nil) throws {
+    /// Not `promptly` lets a Dock that is held wait for the end of the session.
+    func addToDock(_ id: UUID, at icon: URL? = nil, promptly: Bool = true) throws {
         guard let folder = folder(id) else { return }
         guard !folder.apps.isEmpty else { throw NestError.emptyFolder }
+        defer { checkDock() }
         let app = try stubs.build(folder)
         try dock.apply(removing: [app], inserting: [app], at: icon)
+        if promptly { wantsDockNow = hasHeldEdits }
     }
 
     /// Keeps the folder, but not in the Dock.
     func removeFromDock(_ id: UUID) throws {
         guard let folder = folder(id) else { return }
+        defer { checkDock() }
         try dock.apply(removing: [appURL(folder)], inserting: [], at: nil)
+        wantsDockNow = hasHeldEdits
     }
 
     /// Puts back the Dock from before Nest, then deletes every folder.
     func restoreDock() throws {
         defer { folders = store.folders }
+        wantsDockNow = false
         try dock.restoreOriginal()
         for folder in store.folders {
             try stubs.delete(folder.id)

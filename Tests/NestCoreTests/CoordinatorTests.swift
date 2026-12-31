@@ -203,3 +203,122 @@ private func app(_ name: String) -> URL { URL(filePath: "/System/Applications/\(
     }
     #expect(box.nest.folders.count == 1 && box.dock.names == ["Calendar", "Music"])
 }
+
+@MainActor @Test func dockedFollowsTheDock() throws {
+    let box = try Sandbox()
+    let id = try box.nest.makeFolder(target: app("Mail"), dragged: app("Notes")).id
+    #expect(box.nest.docked == [id])
+    box.nest.holdDock()
+    try box.nest.removeFromDock(id)
+    #expect(box.nest.docked.isEmpty)
+    try box.nest.addToDock(id)
+    try box.nest.releaseDock()
+    #expect(box.nest.docked == [id])
+    box.dock.entries?.removeAll { DockEditor.url(of: $0)?.lastPathComponent == "Folder.app" }
+    box.nest.checkDock()
+    #expect(box.nest.docked.isEmpty)
+}
+
+/// Nest's window on two folders that are not in the Dock, so nothing looks at the real one.
+@MainActor private func makeWindow(_ box: Sandbox) throws -> (WindowModel, UUID, UUID) {
+    let first = try box.nest.makeEmptyFolder(name: "One").id
+    let second = try box.nest.makeEmptyFolder(name: "Two").id
+    let session = DockSession(coordinator: box.nest) { _ in }
+    return (WindowModel(coordinator: box.nest, session: session), first, second)
+}
+
+@MainActor @Test func styleShowsAtOnceAndIsSavedOnce() async throws {
+    let box = try Sandbox()
+    let (window, id, _) = try makeWindow(box)
+    #expect(window.selection == .folder(id))
+    for step in 1...9 { window.setStyle(\.strength, to: Double(step) / 10, of: id) }
+    #expect(window.folder?.style.strength == 0.9)
+    #expect(box.nest.folder(id)?.style.strength == 0.5)
+
+    // Another option changed elsewhere meanwhile is kept.
+    var other = FolderStyle()
+    other.grid = 4
+    try box.nest.setStyle(other, of: id)
+    #expect(window.folder?.style.grid == 4)
+    // Longer while someone holds the mouse button down.
+    for _ in 0..<200 where box.nest.folder(id)?.style.strength != 0.9 {
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    #expect(box.nest.folder(id)?.style.strength == 0.9)
+    #expect(box.nest.folder(id)?.style.grid == 4)
+}
+
+@MainActor @Test func switchingFoldersSavesTheOneBefore() throws {
+    let box = try Sandbox()
+    let (window, one, two) = try makeWindow(box)
+    window.setStyle(\.tint, to: Tint.presets[0].tint, of: one)
+    window.typeName("Work", of: one)
+    window.select(two)
+    #expect(box.nest.folder(one)?.name == "Work")
+    #expect(box.nest.folder(one)?.style.tint == Tint.presets[0].tint)
+    #expect(window.name == "Two" && window.folder?.style == FolderStyle())
+
+    // A control of the folder before reports late.
+    window.setStyle(\.grid, to: 4, of: one)
+    window.typeName("Late", of: one)
+    window.flush()
+    #expect(box.nest.folders.map(\.name) == ["Work", "Two"])
+    #expect(box.nest.folders.allSatisfy { $0.style.grid == 2 })
+}
+
+@MainActor @Test func deletedFolderTakesItsEditsAlong() throws {
+    let box = try Sandbox()
+    let (window, one, two) = try makeWindow(box)
+    window.setStyle(\.grid, to: 3, of: one)
+    window.typeName("Gone", of: one)
+    window.delete(one)
+    #expect(window.selection == .folder(two) && window.error == nil)
+    #expect(box.nest.folders.map(\.name) == ["Two"])
+    window.delete(two)
+    #expect(window.selection == nil)
+}
+
+@MainActor @Test func leavingTheWindowSavesAndRestartsTheDockOnce() throws {
+    let box = try Sandbox()
+    let id = try box.nest.makeEmptyFolder().id
+    let session = DockSession(coordinator: box.nest) { _ in }
+    let window = WindowModel(coordinator: box.nest, session: session)
+    window.setInUse(true)
+    window.add([app("Mail"), app("Notes")], to: id)
+    #expect(box.nest.docked == [id])
+    window.keepInDock(false, id)
+    window.keepInDock(true, id)
+    window.setStyle(\.icon, to: .emoji("⭐️"), of: id)
+    #expect(box.dock.restarts == 0)
+    window.setInUse(false)
+    #expect(box.nest.folder(id)?.style.icon == .emoji("⭐️"))
+    session.finish()
+    #expect(box.dock.restarts == 1)
+    #expect(box.dock.names == ["Calendar", "Music", "Folder"])
+}
+
+@Test func onlyRealEmojiCount() {
+    #expect("⭐️👩‍💻🇨🇭😀".filter(\.isEmoji).count == 4)
+    #expect("a1#é ".filter(\.isEmoji).isEmpty)
+}
+
+@MainActor @Test func keepInDockReachesTheDockWhileTheWindowIsInUse() async throws {
+    let box = try Sandbox()
+    let id = try box.nest.makeEmptyFolder().id
+    let session = DockSession(coordinator: box.nest) { _ in }
+    let window = WindowModel(coordinator: box.nest, session: session)
+    try box.nest.add([app("Mail"), app("Notes")], to: id)
+    let restarts = box.dock.restarts
+    window.setInUse(true)
+    window.keepInDock(true, id)
+    for _ in 0..<200 where box.dock.restarts == restarts {
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    #expect(box.dock.names == ["Calendar", "Music", "Folder"])
+    // Anything else waits again.
+    window.delete(id)
+    try await Task.sleep(for: .milliseconds(400))
+    #expect(box.dock.restarts == restarts + 1)
+    session.finish()
+    #expect(box.dock.names == ["Calendar", "Music"])
+}

@@ -6,6 +6,8 @@ import NestCore
 final class MenuBarItem: NSObject, NSMenuDelegate {
     private let coordinator: Coordinator
     private let onOpenFolder: (UUID, CGRect) -> Void
+    private let onOpenNest: () -> Void
+    private let onNewFolder: () -> Void
     private let onSettings: () -> Void
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     /// The icon on the screen where the menu was opened; every screen has its own copy.
@@ -14,10 +16,13 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
 
     init(
         coordinator: Coordinator, onOpenFolder: @escaping (UUID, CGRect) -> Void,
+        onOpenNest: @escaping () -> Void, onNewFolder: @escaping () -> Void,
         onSettings: @escaping () -> Void
     ) {
         self.coordinator = coordinator
         self.onOpenFolder = onOpenFolder
+        self.onOpenNest = onOpenNest
+        self.onNewFolder = onNewFolder
         self.onSettings = onSettings
         super.init()
         item.button?.image = NSImage(
@@ -50,7 +55,7 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         if !DockInspector.isTrusted {
-            add("Turn On Drag to Merge…", #selector(openSettings), to: menu)
+            add("Turn On Drag to Merge…", #selector(openNest), to: menu)
             menu.addItem(.separator())
         }
         for folder in coordinator.folders {
@@ -62,7 +67,8 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
             entry.toolTip = "Click to open, or drag to the Dock"
         }
         if !coordinator.folders.isEmpty { menu.addItem(.separator()) }
-        add("New Folder…", #selector(newFolder), to: menu)
+        add("Open Nest", #selector(openNest), to: menu)
+        add("New Folder", #selector(newFolder), to: menu)
         add("Settings…", #selector(openSettings), key: ",", to: menu)
         menu.addItem(.separator())
         add("Quit Nest", #selector(quit), key: "q", to: menu)
@@ -105,15 +111,8 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
         onOpenFolder(id, anchor)
     }
 
-    @objc private func newFolder() {
-        // A menu has no room for inline errors, so use an alert.
-        guard let message = NewFolder.run(coordinator) else { return }
-        let alert = NSAlert()
-        alert.messageText = message
-        NSApp.activate()
-        alert.runModal()
-    }
-
+    @objc private func openNest() { onOpenNest() }
+    @objc private func newFolder() { onNewFolder() }
     @objc private func openSettings() { onSettings() }
     @objc private func quit() { NSApp.terminate(nil) }
 }
