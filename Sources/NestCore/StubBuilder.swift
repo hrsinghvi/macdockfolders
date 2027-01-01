@@ -50,6 +50,8 @@ public struct StubBuilder {
         return target
     }
 
+    public func exists(_ id: UUID) -> Bool { !bundles(of: id).isEmpty }
+
     /// Whether the folder's app was made by an older Nest.
     public func isOutdated(_ id: UUID) -> Bool {
         bundles(of: id).contains {

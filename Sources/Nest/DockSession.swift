@@ -4,8 +4,7 @@ import NestCore
 /// Keeps the Dock still while folders are being changed.
 ///
 /// The Dock only learns of a change by restarting, which is anything but smooth. So during a
-/// session changes are held back, the Dock is kept from hiding, and stale icons are covered with
-/// what they are going to be. The Dock restarts once, after the session, when nobody is looking.
+/// session changes are held back, and stale icons are covered with what they are going to be. The Dock restarts once, after the session, when nobody is looking.
 final class DockSession {
     private struct Stale {
         /// The Dock icon standing where the folder is or will be. After a merge, an app's.
@@ -22,6 +21,8 @@ final class DockSession {
     /// While Nest's window is in use, changes wait, except to whether a folder is in the Dock.
     var windowInUse = false { didSet { if windowInUse { start() } } }
     private var committing = false
+    /// Set after the Dock could not be changed. The user is told once.
+    private var retryAt: Date?
     /// Building a folder app runs the run loop, and so the timer, in the middle of a change.
     private var changing = false
 
@@ -30,6 +31,11 @@ final class DockSession {
         self.coordinator = coordinator
         self.onClick = onClick
         DockHiding.recover()
+    }
+
+    /// Goes on with changes from before Nest last ended, or from its start.
+    func resume() {
+        if coordinator.hasHeldEdits { start() }
     }
 
     // MARK: Which icon is which
@@ -175,7 +181,7 @@ final class DockSession {
             apps: folder.apps.compactMap { $0.resolvedURL() }, style: folder.style, size: 512)
     }
 
-    /// Applies everything now, for when Nest quits.
+    /// Applies everything now, for when Nest quits. What fails is tried again at the next start.
     func finish() {
         try? coordinator.releaseDock()
     }
@@ -192,6 +198,7 @@ final class DockSession {
 
     private func check() {
         guard !popupOpen, !committing, !changing, NSEvent.pressedMouseButtons == 0 else { return }
+        if let retryAt, retryAt > .now { return }
         if coordinator.wantsDockNow { return commit() }
         guard !windowInUse else { return }
         guard coordinator.hasHeldEdits else { return end() }
@@ -208,8 +215,13 @@ final class DockSession {
     private func commit() {
         committing = true
         do { try coordinator.releaseDock() } catch {
-            Task { NSApp.presentError(error) }
+            // The changes and their covers stay.
+            if retryAt == nil { Task { NSApp.presentError(error) } }
+            retryAt = .now + 30
+            committing = false
+            return
         }
+        retryAt = nil
         if windowInUse { coordinator.holdDock() }
         // Edits made while the Dock restarts belong to the next commit.
         let done = stale

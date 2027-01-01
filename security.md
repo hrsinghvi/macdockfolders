@@ -15,9 +15,9 @@ Folder list stored locally in `~/Library/Application Support/Nest`. No accounts,
 
 ## Protecting the Dock
 - Back up the Dock settings before the first change and keep that original; also back up before each later change.
-- While you edit a folder, automatic hiding is switched off through a private Dock call and then back on. Nest notes this on disk, so it is put right at the next launch if Nest crashes.
+- Changes wait on disk until the Dock has them, so one that fails or is cut short is tried again. They are all or nothing: an app never ends up neither in its folder nor in the Dock.
 - "Restore my Dock" in Settings.
-- Never write an empty or unparsable app list.
+- Never write an unparsable app list, or an empty one, unless "Restore my Dock" puts back a Dock that was empty before Nest.
 
 ## Inputs
 - `nest://` links can be sent by any app or web page: accept only `open` with an existing folder id. No paths, no commands.

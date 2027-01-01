@@ -152,7 +152,8 @@ struct FolderInspector: View {
     }
 
     private func conflict(_ shortcut: Shortcut) -> String? {
-        model.coordinator.folders.first {
+        if let reason = shortcut.takenByOthers { return reason }
+        return model.coordinator.folders.first {
             $0.id != folder.id && $0.style.shortcut?.keyCode == shortcut.keyCode
                 && $0.style.shortcut?.modifiers == shortcut.modifiers
         }.map { "“\($0.name)” already uses this shortcut." }

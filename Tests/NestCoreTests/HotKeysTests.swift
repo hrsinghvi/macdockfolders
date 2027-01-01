@@ -141,3 +141,15 @@ private func folder(_ shortcut: Shortcut?) -> Folder {
     let delete = Shortcut(keyCode: UInt32(kVK_Delete), modifiers: UInt32(cmdKey), key: "⌫")
     #expect(read(kVK_Delete, .command) == .record(delete))
 }
+
+@MainActor @Test func shortcutsEveryAppNeedsAreRefused() {
+    func shortcut(_ code: Int, _ modifiers: Int) -> Shortcut {
+        Shortcut(keyCode: UInt32(code), modifiers: UInt32(modifiers), key: "X")
+    }
+    #expect(shortcut(kVK_ANSI_C, cmdKey).takenByOthers != nil)
+    #expect(shortcut(kVK_ANSI_C, cmdKey | shiftKey).takenByOthers != nil)
+    #expect(shortcut(kVK_Tab, optionKey).takenByOthers != nil)
+    #expect(shortcut(kVK_ANSI_C, cmdKey | optionKey).takenByOthers == nil)
+    #expect(shortcut(kVK_ANSI_C, optionKey).takenByOthers == nil)
+    #expect(shortcut(kVK_F5, cmdKey).takenByOthers == nil)
+}

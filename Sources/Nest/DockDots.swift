@@ -20,6 +20,7 @@ final class DockDots {
     private let session: DockSession
     private var folders: [UUID: Dots] = [:]
     private var running: AnyCancellable?
+    private var screens: AnyCancellable?
     private var timer: Timer?
     private var link: CADisplayLink?
     /// Follows the Dock on every frame until then: while it moves, or may because of the pointer.
@@ -37,6 +38,15 @@ final class DockDots {
         }
         Task { [weak self, coordinator] in
             for await _ in Observations({ coordinator.folders }) { self?.update() }
+        }
+        // The link stops for good with its screen; `look` makes a new one.
+        screens = NotificationCenter.default.publisher(
+            for: NSApplication.didChangeScreenParametersNotification
+        ).sink { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.link?.invalidate()
+                self?.link = nil
+            }
         }
         // Nothing tells when icons come, go or are dragged, and a late dot is easy to see.
         let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in

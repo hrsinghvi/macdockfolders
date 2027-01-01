@@ -35,7 +35,7 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
             menu: menu,
             file: { [weak coordinator] entry in
                 guard let coordinator, let id = entry.representedObject as? UUID,
-                    let folder = coordinator.folder(id)
+                    let folder = coordinator.folder(id), !folder.apps.isEmpty
                 else { return nil }
                 let app = coordinator.appURL(folder)
                 return FileManager.default.fileExists(atPath: app.path) ? app : nil

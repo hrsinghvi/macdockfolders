@@ -377,3 +377,131 @@ private func app(_ name: String) -> URL { URL(filePath: "/System/Applications/\(
     #expect(box.nest.folder(other)?.apps.map(\.name) == ["Mail", "Calendar", "Music"])
     #expect(!box.dock.names.contains("Music"))
 }
+
+/// Without it no folder app can be built, as on a full disk.
+@MainActor private func withoutStub(_ box: Sandbox, _ work: () throws -> Void) throws {
+    let apps = box.root.appending(path: "apps")
+    let files = FileManager.default
+    try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: apps.path)
+    defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: apps.path) }
+    try work()
+}
+
+@MainActor @Test(arguments: [false, true]) func failedChangeLosesNothing(held: Bool) throws {
+    let box = try Sandbox()
+    let id = try box.nest.makeFolder(target: app("Mail"), dragged: app("Notes")).id
+    try box.nest.add([app("Music")], to: id)
+    let before = box.nest.folders
+    if held { box.nest.holdDock() }
+    try withoutStub(box) {
+        #expect(throws: (any Error).self) { try box.nest.remove(before[0].apps[0], from: id) }
+        #expect(throws: (any Error).self) { try box.nest.rename(id, to: "Work") }
+        #expect(throws: (any Error).self) { try box.nest.add([app("Calendar")], to: id) }
+    }
+    try box.nest.releaseDock()
+    #expect(box.nest.folders == before && box.folderApps == ["Folder.app"])
+    #expect(box.dock.names == ["Folder", "Calendar"])
+}
+
+@MainActor @Test(arguments: [false, true]) func lastDockIconIsNotDeleted(held: Bool) throws {
+    let box = try Sandbox()
+    let id = try box.nest.makeFolder(target: app("Mail"), dragged: app("Notes")).id
+    box.dock.entries?.removeLast(2)
+    if held { box.nest.holdDock() }
+    #expect(throws: DockError.wouldEmpty) { try box.nest.delete(id) }
+    #expect(throws: DockError.wouldEmpty) { try box.nest.removeFromDock(id) }
+    try box.nest.releaseDock()
+    #expect(box.nest.folders.count == 1 && box.folderApps == ["Folder.app"])
+    #expect(box.dock.names == ["Folder"])
+}
+
+/// The Dock briefly has nothing left in between, which is fine.
+@MainActor @Test func lastAppCanLeaveForTheDock() throws {
+    let box = try Sandbox()
+    let id = try box.nest.makeFolder(target: app("Mail"), dragged: app("Notes")).id
+    box.dock.entries?.removeLast(2)
+    box.nest.holdDock()
+    let apps = box.nest.folders[0].apps
+    try box.nest.remove(apps[0], from: id, dissolving: false, to: .dock(next: nil, byDock: false))
+    try box.nest.remove(apps[1], from: id, dissolving: false, to: .dock(next: nil, byDock: false))
+    try box.nest.releaseDock()
+    #expect(box.dock.names == ["Mail", "Notes"])
+}
+
+@MainActor @Test func heldChangesSurviveFailuresAndQuitting() throws {
+    let box = try Sandbox()
+    box.nest.holdDock()
+    try box.nest.makeFolder(target: app("Notes"), dragged: app("Music"))
+    box.dock.failsToWrite = true
+    #expect(throws: (any Error).self) { try box.nest.releaseDock() }
+    #expect(box.nest.hasHeldEdits && box.dock.names == ["Mail", "Notes", "Calendar", "Music"])
+    box.dock.failsToWrite = false
+
+    func start() throws -> Coordinator {
+        try Coordinator(
+            support: box.root.appending(path: "support"),
+            folderApps: box.root.appending(path: "apps"),
+            stubBinary: URL(filePath: "/usr/bin/true"), prefs: box.dock)
+    }
+    let next = try start()
+    #expect(next.hasHeldEdits)
+    try next.releaseDock()
+    #expect(box.dock.names == ["Mail", "Folder", "Calendar"])
+    #expect(try !start().hasHeldEdits)
+}
+
+@MainActor @Test func folderOutsideTheDockKeepsItsAppsOutToo() throws {
+    let box = try Sandbox()
+    let id = try box.nest.makeFolder(target: app("Mail"), dragged: app("Notes")).id
+    try box.nest.removeFromDock(id)
+    try box.nest.rename(id, to: "Work")
+    #expect(box.dock.names == ["Calendar", "Music"])
+    try box.nest.remove(box.nest.folders[0].apps[0], from: id)
+    #expect(box.nest.folders.isEmpty && box.dock.names == ["Calendar", "Music"])
+}
+
+@MainActor @Test func missingFolderAppIsBuiltAgain() throws {
+    let box = try Sandbox()
+    try box.nest.makeFolder(target: app("Mail"), dragged: app("Notes"))
+    _ = try box.nest.makeEmptyFolder(name: "Empty")
+    try FileManager.default.removeItem(at: box.root.appending(path: "apps"))
+    box.nest.updateFolderApps()
+    #expect(box.folderApps == ["Folder.app"] && box.nest.hasHeldEdits)
+    try box.nest.releaseDock()
+    #expect(box.dock.names == ["Folder", "Calendar", "Music"])
+}
+
+@MainActor @Test func emptyFolderHasNoFolderApp() throws {
+    let box = try Sandbox()
+    let id = try box.nest.makeEmptyFolder().id
+    try box.nest.rename(id, to: "Work")
+    var style = FolderStyle()
+    style.tint = Tint.presets[0].tint
+    try box.nest.setStyle(style, of: id)
+    #expect(box.folderApps.isEmpty && box.nest.folders[0].name == "Work")
+}
+
+@MainActor @Test func inboxWaitsForTheDock() throws {
+    let box = try Sandbox()
+    let id = try box.nest.makeFolder(target: app("Mail"), dragged: app("Notes")).id
+    let inbox = box.root.appending(path: "support/inbox")
+    try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+    try JSONEncoder().encode(AddRequest(folder: id, paths: [app("Music").path]))
+        .write(to: inbox.appending(path: "a.json"))
+    let restarts = box.dock.restarts
+    try box.nest.drainInbox { _, change in
+        box.nest.holdDock()
+        try change()
+    }
+    #expect(box.nest.folders[0].apps.count == 3 && box.dock.restarts == restarts)
+}
+
+@MainActor @Test func emptyDockCanBeRestored() throws {
+    let box = try Sandbox()
+    box.dock.entries = []
+    let id = try box.nest.makeEmptyFolder().id
+    try box.nest.add([app("Mail"), app("Notes")], to: id)
+    try box.nest.addToDock(id)
+    try box.nest.restoreDock()
+    #expect(box.dock.names.isEmpty && box.nest.folders.isEmpty)
+}

@@ -23,6 +23,11 @@ public struct AppRef: Codable, Hashable, Sendable {
         return NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
     }
 
+    /// The same app, also when it was moved since it was put in the folder.
+    public func isSame(as app: AppRef) -> Bool {
+        path == app.path || resolvedURL()?.standardizedFileURL.path == app.path
+    }
+
     /// `open` has the paths and bundle ids of open apps: an app may have moved since.
     public func isOpen(in open: Set<String>) -> Bool {
         open.contains(path) || bundleID.map(open.contains) == true

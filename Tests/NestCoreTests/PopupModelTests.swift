@@ -173,6 +173,7 @@ func draggingInAWindowReorders(style: FolderStyle) {
     let model = PopupModel(
         load: { box.folder }, anchor: CGRect(x: 800, y: 0, width: 80, height: 80), screen: screen,
         visible: screen, edge: .bottom, actions: actions)
+    model.isButtonDown = { false }
     let all = apps(3)
     func slot(_ index: Int) -> CGPoint {
         let center = model.layout.iconCenter(index)

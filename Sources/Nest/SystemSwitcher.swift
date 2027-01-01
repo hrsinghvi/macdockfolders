@@ -13,13 +13,31 @@ enum SystemSwitcher {
     static func setOn(_ on: Bool) {
         guard on != isOn else { return }
         isOn = on
-        for end in [SIGTERM, SIGINT, SIGHUP, SIGTRAP, SIGABRT, SIGILL, SIGSEGV, SIGBUS] {
-            signal(end, on ? SIG_DFL : turnOnAndEnd)
+        for crash in [SIGTRAP, SIGABRT, SIGILL, SIGSEGV, SIGBUS] {
+            signal(crash, on ? SIG_DFL : turnOnAndEnd)
+        }
+        // Not a crash, so this can be done outside a signal handler, where anything is allowed.
+        for end in requests { end.cancel() }
+        requests = []
+        for end in [SIGTERM, SIGINT, SIGHUP] {
+            signal(end, on ? SIG_DFL : SIG_IGN)
+            if !on { requests.append(turnOnAndEnd(at: end)) }
         }
         apply(on)
     }
 
+    private static var requests: [any DispatchSourceSignal] = []
+
+    private nonisolated static func turnOnAndEnd(at end: Int32) -> any DispatchSourceSignal {
+        let source = DispatchSource.makeSignalSource(signal: end, queue: .global())
+        source.setEventHandler { turnOnAndEnd(end) }
+        source.resume()
+        return source
+    }
+
     private nonisolated static let turnOnAndEnd: @convention(c) (Int32) -> Void = { end in
+        // Ends Nest if turning it on hangs, which it could in the middle of a crash.
+        alarm(2)
         apply(true)
         signal(end, SIG_DFL)
         raise(end)

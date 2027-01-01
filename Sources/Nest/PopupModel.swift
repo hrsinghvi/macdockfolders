@@ -138,6 +138,8 @@ final class PopupModel {
     @ObservationIgnored private var holdTask: Task<Void, Never>?
     @ObservationIgnored private var turnTask: Task<Void, Never>?
     @ObservationIgnored private var turning = 0
+    /// For tests, which would otherwise depend on the real mouse.
+    @ObservationIgnored var isButtonDown = { NSEvent.pressedMouseButtons != 0 }
     @ObservationIgnored private var icons: [AppRef: NSImage] = [:]
 
     /// `anchor`, `screen` and `visible` are in Cocoa coordinates. `load` is read on every render,
@@ -430,7 +432,7 @@ final class PopupModel {
     private func land(_ failure: (any Error)?) {
         turn(0)
         // With the button still down, Esc ended the drag.
-        let cancelled = NSEvent.pressedMouseButtons != 0
+        let cancelled = isButtonDown()
         if load() == nil, let app = drag?.app { last?.apps.removeAll { $0 == app } }
         if let app = drag?.app, let home = allApps.firstIndex(of: app), !inWindow {
             if cancelled { drag?.target = home }

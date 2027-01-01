@@ -20,7 +20,7 @@ public final class FolderStore {
 
     public func create(name: String, apps: [AppRef]) throws -> Folder {
         var unique: [AppRef] = []
-        for app in apps where !unique.contains(where: { $0.path == app.path }) {
+        for app in apps where !unique.contains(where: { $0.isSame(as: app) }) {
             unique.append(app)
         }
         let folder = Folder(
@@ -31,7 +31,7 @@ public final class FolderStore {
 
     public func add(_ app: AppRef, to id: UUID) throws {
         try update(id) { folder in
-            if !folder.apps.contains(where: { $0.path == app.path }) { folder.apps.append(app) }
+            if !folder.apps.contains(where: { $0.isSame(as: app) }) { folder.apps.append(app) }
         }
     }
 
@@ -57,6 +57,11 @@ public final class FolderStore {
         try save(new)
     }
 
+    /// Goes back to folders as they were before a change that failed halfway.
+    public func restore(_ old: [Folder]) throws {
+        if folders != old { try save(old) }
+    }
+
     /// `to` is the app's index after the move.
     public func move(in id: UUID, from: Int, to: Int) throws {
         try update(id) { folder in
@@ -79,7 +84,8 @@ public final class FolderStore {
     /// A name that is safe as a file name and not already taken.
     public static func sanitized(_ name: String, existing: [String]) -> String {
         var base = String(
-            name.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+            // Not `CharacterSet.controlCharacters`, which has the joiners inside emoji.
+            name.unicodeScalars.filter { $0.properties.generalCategory != .control }
         )
         .replacing("/", with: "-")
         .replacing(":", with: "-")

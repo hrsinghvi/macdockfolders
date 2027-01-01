@@ -140,3 +140,16 @@ private struct Sandbox {
     try store.setStyle(style, of: old)
     #expect(try FolderStore(directory: directory).folders[0].style == style)
 }
+
+@Test func joinedEmojiStayWhole() {
+    #expect(FolderStore.sanitized("👨‍👩‍👧 A\u{7}", existing: []) == "👨‍👩‍👧 A")
+}
+
+@Test func movedAppIsTheSameApp() throws {
+    var old = try #require(AppRef(url: URL(filePath: "/System/Applications/Mail.app")))
+    let now = old
+    old.path = "/Applications/Mail.app"
+    #expect(old.isSame(as: now))
+    let other = try #require(AppRef(url: URL(filePath: "/System/Applications/Notes.app")))
+    #expect(!old.isSame(as: other))
+}

@@ -37,6 +37,16 @@ final class PopupController {
             [weak self] event in
             if event.type == .leftMouseDown { self?.mouseDown(event) } else { self?.mouseUp() }
         }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(screensChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
+
+    /// Also called when the Dock comes or goes, which is no reason to close.
+    @objc private func screensChanged() {
+        guard let open, !NSScreen.screens.contains(where: { $0.frame == open.panel.frame })
+        else { return }
+        close()
     }
 
     private func mouseDown(_ event: NSEvent) {

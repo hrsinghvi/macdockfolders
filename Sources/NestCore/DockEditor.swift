@@ -39,10 +39,21 @@ public struct SystemDockPreferences: DockPreferences {
     }
 }
 
-public enum DockError: Error { case unreadable, wouldEmpty, noBackup }
+public enum DockError: LocalizedError {
+    case unreadable, wouldEmpty, noBackup
+
+    public var errorDescription: String? {
+        switch self {
+        case .unreadable: "Nest can't read the Dock's list of apps."
+        case .wouldEmpty:
+            "Nest never leaves the Dock without apps. Put another app in the Dock first."
+        case .noBackup: "There is no backup of the Dock."
+        }
+    }
+}
 
 public final class DockEditor {
-    private struct Edit {
+    private struct Edit: Codable {
         var removing: [URL]
         var inserting: [URL]
         let anchor: URL?
@@ -50,12 +61,16 @@ public final class DockEditor {
 
     private let prefs: DockPreferences
     private let backups: URL
-    /// Edits waiting for `release()`. Nil while every edit is applied at once.
-    private var held: [Edit]?
+    /// Edits waiting for `release()`. Nil while every edit is applied at once. Also on disk, so
+    /// that they are not lost when Nest ends first.
+    private var held: [Edit]? { didSet { savePending() } }
 
     public init(prefs: DockPreferences, backups: URL) {
         self.prefs = prefs
         self.backups = backups
+        if let data = try? Data(contentsOf: pending) {
+            held = try? JSONDecoder().decode([Edit].self, from: data)
+        }
     }
 
     /// The Dock's list as it will be once held edits are applied.
@@ -69,15 +84,46 @@ public final class DockEditor {
     public func hold() { held = held ?? [] }
 
     /// Applies what was held to the Dock's list as it is now, so changes made in the Dock
-    /// meanwhile survive.
+    /// meanwhile survive. When that fails they stay held, to try again.
     public func release() throws {
         let edits = held ?? []
-        held = nil
-        guard !edits.isEmpty else { return }
-        guard let current = prefs.read() else { throw DockError.unreadable }
-        let entries = edits.reduce(current) { Self.apply($1, to: $0) }
-        if (entries as NSArray).isEqual(to: current) { return }
-        try replace(current, with: entries)
+        if !edits.isEmpty {
+            guard let current = prefs.read() else { throw DockError.unreadable }
+            let entries = edits.reduce(current) { Self.apply($1, to: $0) }
+            if !(entries as NSArray).isEqual(to: current) {
+                try replace(current, with: entries)
+            }
+        }
+        // Restarting the Dock runs the run loop, so there may be new ones.
+        let new = Array((held ?? []).dropFirst(edits.count))
+        held = new.isEmpty ? nil : new
+    }
+
+    /// Drops the edits `work` held when it fails, or when they would empty the Dock.
+    public func allOrNothing<Result>(_ work: () throws -> Result) throws -> Result {
+        let before = held
+        do {
+            let result = try work()
+            if hasHeldEdits, entries?.isEmpty == true, prefs.read()?.isEmpty == false {
+                throw DockError.wouldEmpty
+            }
+            return result
+        } catch {
+            held = before
+            throw error
+        }
+    }
+
+    private var pending: URL { backups.appending(path: "pending.json") }
+
+    private func savePending() {
+        if let held, !held.isEmpty {
+            try? FileManager.default.createDirectory(
+                at: backups, withIntermediateDirectories: true)
+            try? JSONEncoder().encode(held).write(to: pending, options: .atomic)
+        } else {
+            try? FileManager.default.removeItem(at: pending)
+        }
     }
 
     /// Inserts at `anchor`'s position, or at the end if it is not pinned. An app that is removed
@@ -128,13 +174,14 @@ public final class DockEditor {
 
     /// Puts back the list as it was before Nest's first change.
     public func restoreOriginal() throws {
-        held = nil
         guard let data = try? Data(contentsOf: original),
             let entries = try? PropertyListSerialization.propertyList(from: data, format: nil)
                 as? [DockEntry]
         else { throw DockError.noBackup }
         guard let current = prefs.read() else { throw DockError.unreadable }
-        try replace(current, with: entries)
+        // Empty only if the user's own Dock was.
+        try replace(current, with: entries, mayBeEmpty: true)
+        held = nil
     }
 
     public static func url(of entry: DockEntry) -> URL? {
@@ -171,9 +218,11 @@ public final class DockEditor {
 
     private var original: URL { backups.appending(path: "original.plist") }
 
-    /// The only way the Dock is written: never empty, and only after a backup.
-    private func replace(_ current: [DockEntry], with entries: [DockEntry]) throws {
-        guard !entries.isEmpty else { throw DockError.wouldEmpty }
+    /// The only way the Dock is written: never emptied by an edit, and only after a backup.
+    private func replace(
+        _ current: [DockEntry], with entries: [DockEntry], mayBeEmpty: Bool = false
+    ) throws {
+        guard mayBeEmpty || !entries.isEmpty else { throw DockError.wouldEmpty }
         try backUp(current)
         try prefs.write(entries)
         prefs.restart()

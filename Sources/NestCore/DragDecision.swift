@@ -55,6 +55,7 @@ public struct DragTracker {
 
     private static func canMerge(_ url: URL) -> Bool {
         url.isFileURL && url.pathExtension == "app" && url.standardizedFileURL.path != finderPath
+            && Bundle(url: url)?.bundleIdentifier != NestPaths.bundleID
     }
 
     private func canMerge(with url: URL) -> Bool {

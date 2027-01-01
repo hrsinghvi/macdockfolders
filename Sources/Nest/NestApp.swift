@@ -60,7 +60,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(
             self, selector: #selector(updateDockIcon), name: UserDefaults.didChangeNotification,
             object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(updateHiddenApps), name: UserDefaults.didChangeNotification,
+            object: nil)
         updateDockIcon()
+    }
+
+    @objc private func updateHiddenApps() {
+        if let coordinator { AppLauncher.update(coordinator.folders) }
     }
 
     @objc private func updateSwitcher() {
@@ -94,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         coordinator.updateFolderApps()
+        session?.resume()
         menuBarItem = MenuBarItem(
             coordinator: coordinator,
             onOpenFolder: { [weak self] in self?.popup?.show($0, naming: false, menuBarItem: $1) },
@@ -122,7 +130,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let hotKeys = HotKeys { [weak self] in self?.popup?.show($0, naming: false) }
         self.hotKeys = hotKeys
         Task {
-            for await folders in Observations({ coordinator.folders }) { hotKeys.update(folders) }
+            for await folders in Observations({ coordinator.folders }) {
+                hotKeys.update(folders)
+                AppLauncher.update(folders)
+            }
         }
         switcher = AppSwitcher(list: { AppSwitcher.openApps(in: coordinator.folders) })
         updateSwitcher()
@@ -175,7 +186,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func drainInbox() {
-        attempt { try coordinator?.drainInbox() }
+        guard let session else { return }
+        attempt { try coordinator?.drainInbox { try session.edit($0, $1) } }
     }
 
     /// What the Dock icon will look like if `dragged` is dropped on `target`.

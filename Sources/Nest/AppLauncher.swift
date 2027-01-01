@@ -14,6 +14,26 @@ enum AppLauncher {
     /// Paths of apps opened without a Dock icon, which may leave their folder while they run.
     private(set) static var openedHidden: Set<String> = []
 
+    private static var hiding: Set<AppRef> = []
+
+    /// Gives apps that shouldn't be hidden anymore, as the setting was turned off or they left the
+    /// folder, their menus and Dock icon while they run. There is no way back until they quit.
+    static func update(_ folders: [Folder]) {
+        let now = Set(folders.filter(hides).flatMap(\.apps))
+        let shown = hiding.subtracting(now)
+        hiding = now
+        guard !shown.isEmpty else { return }
+        for app in NSWorkspace.shared.runningApplications
+        where app.activationPolicy == .accessory {
+            let names = Set([app.bundleURL?.path, app.bundleIdentifier].compactMap(\.self))
+            guard let url = app.bundleURL, shown.contains(where: { $0.isOpen(in: names) }) else {
+                continue
+            }
+            openedHidden.remove(url.standardizedFileURL.path)
+            openNormally(url, activates: app.isActive)
+        }
+    }
+
     static func open(_ app: URL, from folder: Folder) {
         if hides(folder), openHidden(app) {
             openedHidden.insert(app.standardizedFileURL.path)
@@ -47,8 +67,10 @@ enum AppLauncher {
         openNormally(url)
     }
 
-    private nonisolated static func openNormally(_ app: URL) {
-        NSWorkspace.shared.openApplication(at: app, configuration: .init())
+    private nonisolated static func openNormally(_ app: URL, activates: Bool = true) {
+        let options = NSWorkspace.OpenConfiguration()
+        options.activates = activates
+        NSWorkspace.shared.openApplication(at: app, configuration: options)
     }
 
     private typealias Open =

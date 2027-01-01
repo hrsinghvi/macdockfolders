@@ -61,7 +61,11 @@ final class DockCover: NSObject {
     func show(_ item: DockItem?, with dragged: URL) {
         guard let item else { return hide() }
         guard target != item.url else { return }
-        if target != nil { remove() }
+        if target != nil {
+            remove()
+            // `prepare` didn't draw while this was still showing another icon.
+            prepared = nil
+        }
         prepare(item.url, with: dragged)
         track(item.url)
         place(item.frame)

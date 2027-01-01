@@ -207,6 +207,18 @@ extension Shortcut {
             Shortcut(keyCode: UInt32(keyCode), modifiers: UInt32(modifiers), key: key))
     }
 
+    /// Why no folder should have it: Nest would take it away from every app.
+    var takenByOthers: String? {
+        let others = modifiers & ~UInt32(shiftKey)
+        if keyCode == UInt32(kVK_Tab), others == UInt32(cmdKey) || others == UInt32(optionKey) {
+            return "\(display) switches apps."
+        }
+        if others == UInt32(cmdKey), Self.functionKeys[Int(keyCode)] == nil {
+            return "Apps use \(display) themselves. Add Control or Option."
+        }
+        return nil
+    }
+
     /// In Apple's order.
     private static let modifierKeys:
         [(flag: NSEvent.ModifierFlags, carbon: Int, symbol: String, name: String)] = [

@@ -82,7 +82,7 @@ final class DragWatcher {
             dragged = draggedApp()
         }
         // Folders can be moved around the Dock but not merged.
-        guard let dragged, !dragged.path.hasPrefix(NestPaths.folderApps.path) else { return }
+        guard let dragged, !dragged.path.hasPrefix(NestPaths.folderApps.path + "/") else { return }
         let point = NSEvent.mouseLocation
         let now = ProcessInfo.processInfo.systemUptime
         var items: [DockItem] = []

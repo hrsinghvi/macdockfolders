@@ -65,7 +65,10 @@ final class AppSwitcher {
         onSwitch: @escaping (NSRunningApplication) -> Void = {
             AppLauncher.bringToFront($0)
         },
-        onQuit: @escaping (NSRunningApplication) -> Void = { $0.terminate() }
+        onQuit: @escaping (NSRunningApplication) -> Void = {
+            // An app can't ask itself that way.
+            if $0 == .current { NSApp.terminate(nil) } else { $0.terminate() }
+        }
     ) {
         self.list = list
         self.isHeld = isHeld

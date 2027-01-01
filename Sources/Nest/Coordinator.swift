@@ -57,9 +57,38 @@ final class Coordinator {
     /// The user put a folder in the Dock or took it out, and is waiting to see that happen.
     @ObservationIgnored private(set) var wantsDockNow = false
 
-    /// The Dock doesn't notice: name, place and icon stay the same.
+    /// Rebuilds folder apps that an older Nest made, or that are gone.
     func updateFolderApps() {
-        for folder in folders where stubs.isOutdated(folder.id) { _ = try? stubs.build(folder) }
+        for folder in folders where !folder.apps.isEmpty {
+            let isMissing = !stubs.exists(folder.id)
+            guard isMissing || stubs.isOutdated(folder.id),
+                let app = try? stubs.build(folder)
+            else { continue }
+            // The Dock doesn't notice an update: name, place and icon stay the same. But it shows
+            // a question mark for an app that was gone, until it gets a new entry.
+            if isMissing && isInDock(folder) {
+                holdDock()
+                try? dock.apply(removing: [app], inserting: [app], at: app)
+            }
+        }
+    }
+
+    /// All or nothing: when a change fails halfway, folders, their apps and the Dock stay as they
+    /// were. Otherwise an app could end up neither in its folder nor in the Dock.
+    private func change<Result>(_ work: () throws -> Result) throws -> Result {
+        let before = store.folders
+        defer { folders = store.folders }
+        do { return try dock.allOrNothing(work) } catch {
+            let failed = store.folders
+            try? store.restore(before)
+            for folder in failed where !before.contains(where: { $0.id == folder.id }) {
+                try? stubs.delete(folder.id)
+            }
+            for folder in before where !folder.apps.isEmpty && !failed.contains(folder) {
+                _ = try? stubs.build(folder)
+            }
+            throw error
+        }
     }
 
     func folder(_ id: UUID) -> Folder? { folders.first { $0.id == id } }
@@ -91,37 +120,35 @@ final class Coordinator {
     private func makeFolder(name: String, apps: [URL], at anchor: URL?) throws -> Folder {
         let refs = usable(apps)
         guard Set(refs.map(\.path)).count >= 2 else { throw NestError.needsTwoApps }
-        defer { folders = store.folders }
-        let folder = try store.create(name: freeName(name), apps: refs)
-        do {
+        return try change {
+            let folder = try store.create(name: freeName(name), apps: refs)
             let stub = try stubs.build(folder)
             try dock.apply(
                 removing: pinned(refs), inserting: [stub],
                 at: anchor.flatMap(AppRef.init(url:)).flatMap { pinned([$0]).first })
-        } catch {
-            try? stubs.delete(folder.id)
-            try? store.delete(folder.id)
-            throw error
+            return folder
         }
-        return folder
     }
 
     func add(_ apps: [URL], to id: UUID) throws {
         guard let before = folder(id) else { throw FolderStoreError.unknownFolder(id) }
         let dropped = usable(apps)
-        let new = dropped.filter { app in !before.apps.contains { $0.path == app.path } }
-        defer { folders = store.folders }
-        for app in new { try store.add(app, to: id) }
-        // Also those that were in the folder already: the Dock pins an icon where it is dropped.
-        try refresh(id, since: before, removing: pinned(dropped))
+        let new = dropped.filter { app in !before.apps.contains { $0.isSame(as: app) } }
+        try change {
+            for app in new { try store.add(app, to: id) }
+            // Also those that were in the folder already: the Dock pins an icon where it is
+            // dropped.
+            try refresh(id, since: before, removing: pinned(dropped))
+        }
     }
 
     func setStyle(_ style: FolderStyle, of id: UUID) throws {
         guard let before = folder(id) else { throw FolderStoreError.unknownFolder(id) }
         guard before.style != style else { return }
-        defer { folders = store.folders }
-        try store.setStyle(style, of: id)
-        try refresh(id, since: before)
+        try change {
+            try store.setStyle(style, of: id)
+            try refresh(id, since: before)
+        }
     }
 
     /// Where an app goes that is taken out of a folder.
@@ -138,22 +165,30 @@ final class Coordinator {
         _ app: AppRef, from id: UUID, dissolving: Bool = true, to place: Destination = .besideFolder
     ) throws {
         guard let before = folder(id) else { throw FolderStoreError.unknownFolder(id) }
-        defer { folders = store.folders }
+        try change { try remove(app, from: before, dissolving: dissolving, to: place) }
+    }
+
+    private func remove(
+        _ app: AppRef, from before: Folder, dissolving: Bool, to place: Destination
+    ) throws {
+        let id = before.id
         let isLast = before.apps == [app]
+        // Apps of a folder that isn't in the Dock don't go there either.
+        let pinned = isInDock(before)
         func returning(_ apps: [AppRef]) -> [URL] {
             var apps = apps
+            guard pinned else { return [] }
             if case .besideFolder = place {} else { apps.removeAll { $0.path == app.path } }
             return apps.compactMap { $0.resolvedURL() }
         }
         guard dissolving else {
             let returned = returning(try store.remove(app, from: id, dissolving: false))
-            let pinned = isInDock(before)
             if isLast {
                 let stub = appURL(before)
-                try dock.apply(removing: [stub], inserting: pinned ? returned : [], at: stub)
+                try dock.apply(removing: [stub], inserting: returned, at: stub)
                 try stubs.delete(id)
             } else {
-                try refresh(id, since: before, inserting: pinned ? returned : [])
+                try refresh(id, since: before, inserting: returned)
             }
             return try put(app, place)
         }
@@ -181,29 +216,35 @@ final class Coordinator {
 
     func rename(_ id: UUID, to name: String) throws {
         guard let before = folder(id), before.name != name else { return }
-        defer { folders = store.folders }
-        try store.rename(id, to: freeName(name, except: before.name))
-        guard let after = store.folders.first(where: { $0.id == id }), after.name != before.name
-        else { return }
-        let old = appURL(before)
-        let stub = try stubs.build(after)
-        try dock.apply(removing: [old], inserting: [stub], at: old)
+        try change {
+            try store.rename(id, to: freeName(name, except: before.name))
+            // An empty folder has no app.
+            guard let after = store.folders.first(where: { $0.id == id }),
+                after.name != before.name, !after.apps.isEmpty
+            else { return }
+            let old = appURL(before)
+            let wasInDock = isInDock(before)
+            let stub = try stubs.build(after)
+            try dock.apply(removing: [old], inserting: wasInDock ? [stub] : [], at: old)
+        }
     }
 
     func move(in id: UUID, from: Int, to: Int) throws {
         guard let before = folder(id) else { throw FolderStoreError.unknownFolder(id) }
-        defer { folders = store.folders }
-        try store.move(in: id, from: from, to: to)
-        try refresh(id, since: before)
+        try change {
+            try store.move(in: id, from: from, to: to)
+            try refresh(id, since: before)
+        }
     }
 
     /// Deletes the folder. Its apps stay installed but do not go back to the Dock.
     func delete(_ id: UUID) throws {
         guard let folder = folder(id) else { return }
-        defer { folders = store.folders }
-        try dock.apply(removing: [appURL(folder)], inserting: [], at: nil)
-        try stubs.delete(id)
-        try store.delete(id)
+        try change {
+            try dock.apply(removing: [appURL(folder)], inserting: [], at: nil)
+            try store.delete(id)
+            try stubs.delete(id)
+        }
     }
 
     func isInDock(_ folder: Folder) -> Bool {
@@ -217,8 +258,10 @@ final class Coordinator {
         guard let folder = folder(id) else { return }
         guard !folder.apps.isEmpty else { throw NestError.emptyFolder }
         defer { checkDock() }
-        let app = try stubs.build(folder)
-        try dock.apply(removing: [app], inserting: [app], at: icon)
+        try change {
+            let app = try stubs.build(folder)
+            try dock.apply(removing: [app], inserting: [app], at: icon)
+        }
         if promptly { wantsDockNow = hasHeldEdits }
     }
 
@@ -226,7 +269,7 @@ final class Coordinator {
     func removeFromDock(_ id: UUID) throws {
         guard let folder = folder(id) else { return }
         defer { checkDock() }
-        try dock.apply(removing: [appURL(folder)], inserting: [], at: nil)
+        try change { try dock.apply(removing: [appURL(folder)], inserting: [], at: nil) }
         wantsDockNow = hasHeldEdits
     }
 
@@ -241,15 +284,17 @@ final class Coordinator {
         }
     }
 
-    /// Handles apps that were dropped on folder apps.
-    func drainInbox() throws {
+    /// Handles apps that were dropped on folder apps. `edit` wraps each change to a folder.
+    func drainInbox(edit: (UUID, () throws -> Void) throws -> Void = { try $1() }) throws {
         let files = FileManager.default
         let requests = (try? files.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil))
         for file in requests ?? [] where file.pathExtension == "json" {
             let request = try? JSONDecoder().decode(AddRequest.self, from: Data(contentsOf: file))
             try? files.removeItem(at: file)
             guard let request, folder(request.folder) != nil else { continue }
-            try add(request.paths.map { URL(filePath: $0) }, to: request.folder)
+            try edit(request.folder) {
+                try add(request.paths.map { URL(filePath: $0) }, to: request.folder)
+            }
         }
     }
 
@@ -261,7 +306,8 @@ final class Coordinator {
         // Before building, which runs the run loop: windows would be drawn with the old folder.
         folders = store.folders
         let stub = appURL(after)
-        let iconChanged = !after.hasSameIcon(as: before) || before.apps.isEmpty
+        let iconChanged =
+            !after.apps.isEmpty && (!after.hasSameIcon(as: before) || before.apps.isEmpty)
         if iconChanged { try stubs.build(after) }
         // Entered anew, or the Dock keeps showing the old icon from its cache.
         let renewed = iconChanged && isInDock(after) ? [stub] : []

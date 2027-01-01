@@ -60,7 +60,8 @@ struct SettingsView: View {
                     """
                     Apps you open from a folder show only in that folder. While hidden, an app \
                     has no menus at the top of the screen and is not in Command-Tab. Applies to \
-                    folders where you haven't chosen this yourself.
+                    folders where you haven't chosen this yourself. Turn it off to give open apps their \
+                    menus back.
                     """)
             }
 

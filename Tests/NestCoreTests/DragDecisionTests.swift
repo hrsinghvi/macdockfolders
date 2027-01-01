@@ -100,3 +100,18 @@ private func target(
         DockInspector.gap(in: Array(row.prefix(2)), near: CGPoint(x: 90, y: 50), edge: .bottom)
             == nil)
 }
+
+@Test func nestItselfIsNoTarget() throws {
+    let nest = URL.temporaryDirectory.appending(path: "\(UUID().uuidString)/Nest.app")
+    let contents = nest.appending(path: "Contents")
+    try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: nest.deletingLastPathComponent()) }
+    try PropertyListSerialization.data(
+        fromPropertyList: ["CFBundleIdentifier": NestPaths.bundleID], format: .xml, options: 0
+    ).write(to: contents.appending(path: "Info.plist"))
+    let item = DockItem(url: nest, frame: CGRect(x: 100, y: 0, width: 100, height: 100))
+    var tracker = DragTracker(dragged: app("A"))
+    tracker.update(point: middle, time: 0, items: [item])
+    #expect(tracker.target(at: 9, optionHeld: false) == nil)
+    #expect(DragTracker(dragged: nest).hovered == nil)
+}
