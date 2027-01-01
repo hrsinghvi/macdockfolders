@@ -10,7 +10,8 @@ cd "$(dirname "$0")/.."
 version=${1:?usage: scripts/release.sh <version>}
 scripts/check.sh
 
-NEST_SIGN_ID=${NEST_SIGN_ID:-Nest Local Signing} NEST_ARCHS="--arch arm64 --arch x86_64" \
+# No other certificate: one from Apple would put the maintainer's email address in the download.
+NEST_SIGN_ID="Nest Local Signing" NEST_ARCHS="--arch arm64 --arch x86_64" \
     scripts/build.sh "$version"
 codesign --verify --strict dist/Nest.app
 codesign -dv dist/Nest.app 2>&1 | grep -q "flags=.*runtime"

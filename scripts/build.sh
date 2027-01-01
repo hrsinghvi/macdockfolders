@@ -16,6 +16,8 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin/Nest" "$app/Contents/MacOS/Nest"
 cp "$bin/NestStub" "$app/Contents/Resources/NestStub"
+# Debug info names the folders of whoever builds.
+strip -S "$app/Contents/MacOS/Nest" "$app/Contents/Resources/NestStub"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
